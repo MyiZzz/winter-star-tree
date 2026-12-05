@@ -385,10 +385,11 @@ export function createTree(canvas, { reducedMotion = false } = {}) {
   }
 
   function tick(now) {
-    const delta = previous ? Math.min(0.05, (now - previous) / 1000) : 0;
+    const frameTime = previous ? (now - previous) / 1000 : 0;
+    const delta = Math.min(0.05, frameTime);
     previous = now;
     elapsed += delta;
-    replayElapsed = Math.min(REPLAY_DURATION, replayElapsed + delta);
+    replayElapsed = Math.min(REPLAY_DURATION, replayElapsed + frameTime);
     targetHeading += delta * 0.095;
     heading = THREE.MathUtils.damp(heading, targetHeading, 6, delta);
     elevation = THREE.MathUtils.damp(elevation, targetElevation, 7, delta);
@@ -413,6 +414,7 @@ export function createTree(canvas, { reducedMotion = false } = {}) {
     replay() {
       spread = 0;
       targetSpread = 0;
+      previous = 0;
       replayElapsed = paused ? REPLAY_DURATION : 0;
       if (paused) burstStrength = 0.62;
       render();
