@@ -1,8 +1,14 @@
-import { createAurora } from './aurora.js';
+import {
+  BufferGeometry, Camera, CustomBlending, DoubleSide, GLSL3,
+  InterleavedBuffer, InterleavedBufferAttribute, Mesh, OneFactor,
+  OneMinusSrcAlphaFactor, Points, RawShaderMaterial, Scene, SrcAlphaFactor,
+  Uint16BufferAttribute, Vector2, Vector3, Vector4, WebGLRenderer,
+} from 'three';
+import { createEnvironment } from './aurora.js';
 import { createOrbitGifts } from './gift-orbits.js';
 import { placeGifts } from './gifts.js';
 import { orbitSource } from './orbit.js';
-import { createProgram } from './gl-program.js';
+import { createPointerField, pointerFieldSource } from './pointer-field.js';
 
 const TAU = 2 * Math.PI;
 const GOLD = [1, 0.65, 0.28];
@@ -11,7 +17,7 @@ const PINE = [0.07, 0.56, 0.37];
 const JADE = [0.45, 1, 0.74];
 const ICE = [0.65, 0.88, 1];
 const SILVER = [0.94, 1, 0.98];
-const BURST_SECONDS = 0.82;
+const BURST_SECONDS = 0.36;
 const REPLAY_SECONDS = 4.8;
 
 function mixColor(start, end, amount) {
@@ -147,7 +153,6 @@ const PROJECTION = `
   uniform float uOrbitYaw;
   uniform float uScatter;
   uniform float uMotion;
-  uniform vec3 uPointer; // CSS-local X/Y, influence
   uniform vec3 uBurst;   // CSS-local X/Y, seconds since click
   uniform float uReveal;
 
@@ -156,39 +161,16 @@ const PROJECTION = `
     return winterTree(position, uTurn, uTilt, uView.xyz);
   }
 
-  vec2 interact(vec2 clip, float phase, float strength, out float energy) {
-    if (strength <= .0 || (uPointer.z < .001 && uBurst.z > .819)) {
-      energy = .0;
-      return clip;
-    }
-    vec2 pixel = (clip * vec2(.5, -.5) + .5) * uViewport;
-    vec2 hoverOffset = pixel - uPointer.xy;
-    float hoverDistance = length(hoverOffset);
-    float radius = clamp(uViewport.y * .105, 48.0, 103.0);
-    float hover = (1.0 - smoothstep(0.0, radius, hoverDistance)) * uPointer.z;
-    vec2 hoverDirection = (hoverOffset + vec2(.0001)) / max(hoverDistance, .1);
-    float jitter = sin(uTime * 4.8 + phase * 6.2831) * 3.6;
-    vec2 movement = hoverDirection * hover * hover * (27.0 + jitter);
-
-    vec2 clickOffset = pixel - uBurst.xy;
-    float clickDistance = length(clickOffset);
-    float age = uBurst.z;
-    float click = (1.0 - smoothstep(0.0, radius * 1.52, clickDistance))
-      * (1.0 - smoothstep(.05, .82, age));
-    movement += (clickOffset + vec2(.0001)) / max(clickDistance, .1)
-      * click * sin(age * 14.0) * 56.0;
-    energy = (hover * .78 + click * .77) * strength;
-    return clip + movement * vec2(2.0, -2.0) / uViewport * strength * uMotion;
-  }
+  ${pointerFieldSource}
 `;
 
-const POINT_VERTEX = `#version 300 es
+const POINT_VERTEX = `
 precision highp float;
 precision highp int;
-layout(location=0) in vec3 aPosition;
-layout(location=1) in vec3 aOrbit;
-layout(location=2) in vec3 aStyle;
-layout(location=3) in vec3 aColor;
+in vec3 position;
+in vec3 aOrbit;
+in vec3 aStyle;
+in vec3 aColor;
 uniform float uScale;
 uniform float uMaxPoint;
 ${PROJECTION}
@@ -200,16 +182,16 @@ flat out int vKind;
 void main() {
   float phase = aOrbit.z;
   float kind = aStyle.z;
-  float wave = sin(uTime * 1.55 + phase * 6.2831 + aPosition.y * 2.0);
-  vec3 position = aPosition;
-  position.xz *= 1.0 + wave * .012 * float(kind < 3.0);
+  float wave = sin(uTime * 1.55 + phase * 6.2831 + position.y * 2.0);
+  vec3 treePosition = position;
+  treePosition.xz *= 1.0 + wave * .012 * float(kind < 3.0);
   if (kind == 5.0 && uReveal < 1.0) {
     float angle = 2.22 + uReveal * 36.442475;
     float radius = 2.16 * pow(1.0 - uReveal, .87) + .035;
-    position = vec3(cos(angle) * radius, -2.41 + uReveal * 5.35, sin(angle) * radius);
-    position = mix(position, aPosition, smoothstep(.9, 1.0, uReveal));
+    treePosition = vec3(cos(angle) * radius, -2.41 + uReveal * 5.35, sin(angle) * radius);
+    treePosition = mix(treePosition, position, smoothstep(.9, 1.0, uReveal));
   }
-  vec4 view = projectTree(position);
+  vec4 view = projectTree(treePosition);
   float amount = winterScatter(phase, uScatter);
   float influence = float(kind < 3.0);
   float size = aStyle.x * uScale * mix(view.z, 1.0, amount);
@@ -225,9 +207,9 @@ void main() {
       orbitDepth = mix(view.w, orbit.z, amount);
       alpha *= 1.0 + orbitDepth * .20;
     }
-    alpha *= 1.0 - smoothstep(-.16, .13, aPosition.y - (uReveal * 5.67 - 2.47));
+    alpha *= 1.0 - smoothstep(-.16, .13, position.y - (uReveal * 5.67 - 2.47));
     if (kind == 1.0) {
-      float hot = pow(.5 + .5 * sin(aPosition.y * 6.0 - uTime * 3.05), 7.0);
+      float hot = pow(.5 + .5 * sin(position.y * 6.0 - uTime * 3.05), 7.0);
       alpha *= 1.0 + hot * .8 * (1.0 - amount);
       size *= 1.0 + hot * .33 * (1.0 - amount);
     }
@@ -235,8 +217,8 @@ void main() {
   } else if (kind == 3.0) {
     alpha *= 1.0 - .68 * amount;
   } else if (kind == 4.0) {
-    view.xy = vec2(aPosition.x + .042 * sin(uTime * .38 + phase * 7.0),
-      mod(aPosition.y + 1.0 - uTime * (.074 + phase * .085), 2.0) - 1.0);
+    view.xy = vec2(position.x + .042 * sin(uTime * .38 + phase * 7.0),
+      mod(position.y + 1.0 - uTime * (.074 + phase * .085), 2.0) - 1.0);
     orbitDepth = .52 + phase * .36;
   } else {
     view.xy = mix(view.xy, vec2(-.06, .08), amount);
@@ -246,17 +228,17 @@ void main() {
   }
 
   float energy;
-  view.xy = interact(view.xy, phase, influence, energy);
+  view.xy = interact(view.xy, phase, influence * uMotion, energy);
   gl_Position = vec4(view.xy, -.44 * orbitDepth, 1.0);
-  gl_PointSize = clamp(size * (1.0 + energy * .32) * uView.w, 1.0, uMaxPoint);
-  vColor = mix(aColor, vec3(1.0, .97, .81), energy * .57) * winterLight(view.xy, orbitDepth, uTime, amount);
-  vAlpha = min(1.0, alpha * (1.0 + energy * 1.06));
+  gl_PointSize = clamp(size * (1.0 + energy * .24) * uView.w, 1.0, uMaxPoint);
+  vColor = mix(aColor, vec3(1.0, .97, .81), energy * .42) * winterLight(view.xy, orbitDepth, uTime, amount);
+  vAlpha = min(1.0, alpha * (1.0 + energy * .65));
   vFlare = smoothstep(5.5, 10.1, aStyle.x) * (1.0 - .62 * amount);
   vKind = int(kind);
 }
 `;
 
-const POINT_FRAGMENT = `#version 300 es
+const POINT_FRAGMENT = `
 precision highp float;
 precision highp int;
 in vec3 vColor;
@@ -278,7 +260,7 @@ void main() {
     float rays = max(exp(-abs(p.x) * 86.0), exp(-abs(p.y) * 86.0))
       * pow(max(1.0 - radius, 0.0), 2.12);
     float facet = .56 + .30 * sin(atan(p.x, p.y) * 4.7 + radius * 3.4);
-    vec3 tint = mix(vec3(1.0, .64, .25), vec3(1.0, .98, .81), facet);
+    vec3 tint = mix(vec3(1.0, .63, .23), vec3(1.0, .95, .67), facet);
     color = vec4(tint, (star * .99 + aura * .42 + rays * .40) * vAlpha);
   } else {
     float core = 1.0 - smoothstep(.03, .46, radius);
@@ -288,28 +270,28 @@ void main() {
 }
 `;
 
-const RIBBON_VERTEX = `#version 300 es
+const RIBBON_VERTEX = `
 precision highp float;
-layout(location=0) in vec3 aPosition;
-layout(location=1) in vec3 aDirection;
-layout(location=2) in vec2 aPath;
+in vec3 position;
+in vec3 aDirection;
+in vec2 aPath;
 ${PROJECTION}
 out float vSide;
 out float vTravel;
 out float vEnergy;
 
 void main() {
-  vec4 center = projectTree(aPosition);
-  vec2 tangent = (projectTree(aPosition + aDirection).xy - center.xy) * uViewport;
+  vec4 center = projectTree(position);
+  vec2 tangent = (projectTree(position + aDirection).xy - center.xy) * uViewport;
   vec2 normal = normalize(vec2(-tangent.y, tangent.x));
-  center.xy = interact(center.xy, aPath.x, .38, vEnergy);
+  center.xy = interact(center.xy, aPath.x, .14 * uMotion, vEnergy);
   gl_Position = vec4(center.xy + normal * aPath.y * 3.25 / uViewport, -.44 * center.w, 1.0);
   vSide = aPath.y;
   vTravel = aPath.x;
 }
 `;
 
-const RIBBON_FRAGMENT = `#version 300 es
+const RIBBON_FRAGMENT = `
 precision highp float;
 in float vSide;
 in float vTravel;
@@ -329,65 +311,62 @@ void main() {
 }
 `;
 
-function createDraw(gl, program, data, attributeSizes, mode) {
-  const vao = gl.createVertexArray();
-  const buffer = gl.createBuffer();
-  gl.bindVertexArray(vao);
-  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-  gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-
-  const stride = attributeSizes.reduce((sum, size) => sum + size, 0) * Float32Array.BYTES_PER_ELEMENT;
+function sceneGeometry(data, attributes) {
+  const geometry = new BufferGeometry();
+  const stride = Object.values(attributes).reduce((sum, size) => sum + size, 0);
+  const buffer = new InterleavedBuffer(data, stride);
   let offset = 0;
-  attributeSizes.forEach((size, index) => {
-    gl.enableVertexAttribArray(index);
-    gl.vertexAttribPointer(index, size, gl.FLOAT, false, stride, offset);
-    offset += size * Float32Array.BYTES_PER_ELEMENT;
-  });
-
-  const uniforms = {};
-  for (const name of ['uView', 'uTurn', 'uTilt', 'uViewport', 'uTime', 'uScatter', 'uMotion',
-    'uPointer', 'uBurst', 'uScale', 'uMaxPoint', 'uReveal', 'uOrbitClock', 'uOrbitYaw']) {
-    uniforms[name] = gl.getUniformLocation(program, name);
+  for (const [name, size] of Object.entries(attributes)) {
+    geometry.setAttribute(name, new InterleavedBufferAttribute(buffer, size, offset));
+    offset += size;
   }
-
-  return { program, vao, buffer, uniforms, mode, count: data.byteLength / stride };
+  return geometry;
 }
 
-export function createSpectacle(canvas, { reducedMotion = false, atlas } = {}) {
-  const gl = canvas.getContext('webgl2', {
-    alpha: true,
-    antialias: false,
-    depth: true,
-    stencil: false,
-    powerPreference: 'default',
-    premultipliedAlpha: true,
-  });
+export function createSpectacle(canvas, { reducedMotion = false, atlas, landscapeCanvas } = {}) {
+  const gl = canvas.getContext('webgl2', { alpha: true, antialias: false, stencil: false });
   if (!gl) throw new Error('WebGL2 unavailable');
-
-  const compact = canvas.getBoundingClientRect().width < 704 || window.matchMedia('(pointer: coarse)').matches;
-  const points = createProgram(gl, POINT_VERTEX, POINT_FRAGMENT);
-  let ribbonProgram;
-  let aurora;
-  let orbitGifts;
-  try {
-    ribbonProgram = createProgram(gl, RIBBON_VERTEX, RIBBON_FRAGMENT);
-    aurora = createAurora(gl);
-    orbitGifts = createOrbitGifts(gl);
-  } catch (error) {
-    gl.deleteProgram(points);
-    if (ribbonProgram) gl.deleteProgram(ribbonProgram);
-    aurora?.dispose();
-    throw error;
+  const renderer = new WebGLRenderer({ canvas, context: gl });
+  renderer.setClearColor(0, 0);
+  const scene = new Scene();
+  const camera = new Camera();
+  camera.layers.enable(1);
+  const compact = canvas.getBoundingClientRect().width < 704 || matchMedia('(pointer: coarse)').matches;
+  const pointer = createPointerField();
+  const uniforms = {
+    ...pointer.uniforms,
+    uView: { value: new Vector4() }, uTurn: { value: new Vector2() },
+    uTilt: { value: new Vector2() }, uViewport: { value: new Vector2() },
+    uBurst: { value: new Vector3() }, uTime: { value: 0 },
+    uOrbitClock: { value: 0 }, uOrbitYaw: { value: 0 }, uScatter: { value: 0 },
+    uMotion: { value: 1 }, uScale: { value: 1 }, uReveal: { value: 1 },
+    uMaxPoint: { value: gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1] },
+  };
+  const material = (vertexShader, fragmentShader) => new RawShaderMaterial({
+    uniforms, vertexShader, fragmentShader, glslVersion: GLSL3,
+    transparent: true, depthWrite: false, side: DoubleSide, forceSinglePass: true,
+    blending: CustomBlending, blendSrc: SrcAlphaFactor, blendDst: OneFactor,
+    blendSrcAlpha: OneFactor, blendDstAlpha: OneMinusSrcAlphaFactor,
+  });
+  const points = new Points(sceneGeometry(particleData(compact), {
+    position: 3, aOrbit: 3, aStyle: 3, aColor: 3,
+  }), material(POINT_VERTEX, POINT_FRAGMENT));
+  const ribbonGeometry = sceneGeometry(ribbonData(), { position: 3, aDirection: 3, aPath: 2 });
+  const indices = [];
+  for (let i = 0; i < ribbonGeometry.attributes.position.count - 2; i += 2) {
+    indices.push(i, i + 1, i + 2, i + 2, i + 1, i + 3);
   }
-  const sprites = createDraw(gl, points, particleData(compact), [3, 3, 3, 3], gl.POINTS);
-  const ribbon = createDraw(gl, ribbonProgram, ribbonData(), [3, 3, 2], gl.TRIANGLE_STRIP);
-  const maxPoint = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1];
-  gl.clearColor(0, 0, 0, 0);
-  gl.depthFunc(gl.LEQUAL);
-  gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-  gl.enable(gl.BLEND);
-  gl.useProgram(sprites.program);
-  gl.uniform1f(sprites.uniforms.uMaxPoint, maxPoint);
+  ribbonGeometry.setIndex(new Uint16BufferAttribute(indices, 1));
+  const ribbon = new Mesh(ribbonGeometry, material(RIBBON_VERTEX, RIBBON_FRAGMENT));
+  const orbitGifts = createOrbitGifts();
+  const environment = createEnvironment(renderer, landscapeCanvas);
+  ribbon.renderOrder = 3;
+  points.renderOrder = 4;
+  for (const object of [points, ribbon]) object.frustumCulled = false;
+  for (const object of [points, ribbon, orbitGifts.group]) {
+    object.traverse((part) => part.layers.set(1));
+  }
+  scene.add(environment.backdrop, orbitGifts.group, ribbon, points);
 
   let width = 1;
   let height = 1;
@@ -411,22 +390,13 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas } = {}) {
   let pitch = 0.128;
   let targetPitch = pitch;
   let replayAge = REPLAY_SECONDS;
-  let pointerX = 0;
-  let pointerY = 0;
-  let pointerPower = 0;
-  let targetPointerPower = 0;
   let burstX = 0;
   let burstY = 0;
   let burstAge = BURST_SECONDS;
-  let clearBurst = 0;
   const canAnimate = () => !paused && !reducedMotion && !disposed && !contextLost;
 
   function draw() {
     if (disposed || contextLost) return;
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    aurora.draw({
-      time: elapsed, width, height, pixelWidth: canvas.width, pixelHeight: canvas.height, reducedMotion,
-    });
     const angle = yaw + elapsed * .11;
     const cos = Math.cos(angle);
     const sin = Math.sin(angle);
@@ -434,41 +404,38 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas } = {}) {
     const tiltSin = Math.sin(pitch);
     const progress = replayAge / REPLAY_SECONDS;
     const reveal = progress * progress * (3 - 2 * progress);
-    const giftsVisible = orbitGifts.draw({
+    const orbitTime = Math.max(0, elapsed - orbitEpoch);
+    const orbitYaw = yaw - orbitStartYaw;
+    uniforms.uView.value.set(scale * 2 / width, scale * 2 / height, center, dpr);
+    uniforms.uTurn.value.set(cos, sin);
+    uniforms.uTilt.value.set(tiltCos, tiltSin);
+    uniforms.uViewport.value.set(width, height);
+    uniforms.uTime.value = elapsed;
+    uniforms.uOrbitClock.value = orbitTime;
+    uniforms.uOrbitYaw.value = orbitYaw;
+    uniforms.uScatter.value = scatter;
+    uniforms.uMotion.value = Number(!reducedMotion);
+    uniforms.uBurst.value.set(burstX, burstY, burstAge);
+    uniforms.uReveal.value = reveal;
+    uniforms.uScale.value = Math.max(.55, Math.min(1.25, scale / 98));
+    orbitGifts.update({
       time: elapsed, width, height, scatter, reducedMotion, yaw,
-      orbitTime: Math.max(0, elapsed - orbitEpoch), orbitYaw: yaw - orbitStartYaw,
-      scale, center, cos, sin, tiltCos, tiltSin, reveal,
+      orbitTime, orbitYaw, scale, center, cos, sin, tiltCos, tiltSin, reveal,
     });
-    if (giftsVisible) {
-      gl.enable(gl.DEPTH_TEST);
-      gl.depthMask(false);
-    }
-    render(ribbon, cos, sin, tiltCos, tiltSin, reveal);
-    render(sprites, cos, sin, tiltCos, tiltSin, reveal);
-    if (giftsVisible) {
-      gl.depthMask(true);
-      gl.disable(gl.DEPTH_TEST);
-    }
-  }
 
-  function render(drawCall, cos, sin, tiltCos, tiltSin, reveal) {
-    const u = drawCall.uniforms;
-    gl.useProgram(drawCall.program);
-    gl.bindVertexArray(drawCall.vao);
-    gl.uniform4f(u.uView, scale * 2 / width, scale * 2 / height, center, dpr);
-    gl.uniform2f(u.uTurn, cos, sin);
-    gl.uniform2f(u.uTilt, tiltCos, tiltSin);
-    gl.uniform2f(u.uViewport, width, height);
-    gl.uniform1f(u.uTime, elapsed);
-    gl.uniform1f(u.uOrbitClock, Math.max(0, elapsed - orbitEpoch));
-    gl.uniform1f(u.uOrbitYaw, yaw - orbitStartYaw);
-    gl.uniform1f(u.uScatter, scatter);
-    gl.uniform1f(u.uMotion, Number(!reducedMotion));
-    gl.uniform3f(u.uPointer, pointerX, pointerY, pointerPower);
-    gl.uniform3f(u.uBurst, burstX, burstY, burstAge);
-    gl.uniform1f(u.uReveal, reveal);
-    gl.uniform1f(u.uScale, Math.max(.55, Math.min(1.25, scale / 98)));
-    gl.drawArrays(drawCall.mode, 0, drawCall.count);
+    const foot = .5 - center * .5 + 2.68 * tiltCos * scale / height;
+    const sampled = environment.update(elapsed, foot, camera);
+    if (sampled || !canAnimate()) {
+      camera.layers.disable(0);
+      const reflection = environment.reflection;
+      uniforms.uView.value.w = reflection.width / width;
+      renderer.setRenderTarget(reflection);
+      renderer.render(scene, camera);
+      renderer.setRenderTarget(null);
+      uniforms.uView.value.w = dpr;
+      camera.layers.enable(0);
+    }
+    renderer.render(scene, camera);
   }
 
   function tick(now) {
@@ -482,14 +449,12 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas } = {}) {
     elapsed += delta;
     replayAge = Math.min(REPLAY_SECONDS, replayAge + interval);
     const scatterStep = 1 - Math.exp(-delta * (targetScatter ? 3.2 : 3.75));
-    const pointerStep = 1 - Math.exp(-delta * (targetPointerPower ? 22 : 9));
     scatter += (targetScatter - scatter) * scatterStep;
-    pointerPower += (targetPointerPower - pointerPower) * pointerStep;
+    pointer.step(delta);
     const aim = 1 - Math.exp(-delta * 7);
     yaw += (targetYaw - yaw) * aim;
     pitch += (targetPitch - pitch) * aim;
     if (Math.abs(scatter - targetScatter) < .001) scatter = targetScatter;
-    if (Math.abs(pointerPower - targetPointerPower) < .004) pointerPower = targetPointerPower;
     burstAge = Math.min(BURST_SECONDS, burstAge + delta);
     draw();
     frame = requestAnimationFrame(tick);
@@ -509,13 +474,9 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas } = {}) {
     height = Math.max(1, bounds.height);
     // Cap work on large/retina canvases while keeping the projection in CSS pixels.
     dpr = Math.min(window.devicePixelRatio || 1, compact ? 1.65 : 1.6, Math.sqrt(2_350_000 / (width * height)));
-    const pixelWidth = Math.max(1, Math.round(width * dpr));
-    const pixelHeight = Math.max(1, Math.round(height * dpr));
-    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
-      canvas.width = pixelWidth;
-      canvas.height = pixelHeight;
-    }
-    gl.viewport(0, 0, pixelWidth, pixelHeight);
+    renderer.setPixelRatio(dpr);
+    renderer.setSize(width, height, false);
+    environment.resize(width, height);
     const narrow = width / height < .77;
     scale = Math.min(height * .109, width * (narrow ? .177 : .165));
     center = narrow ? .081 : .027;
@@ -556,6 +517,7 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas } = {}) {
     setPaused(value) {
       if (paused === value) return;
       paused = value;
+      if (paused) pointer.clear();
       updateAnimation();
     },
     setReducedMotion(value) {
@@ -563,7 +525,7 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas } = {}) {
       reducedMotion = value;
       if (reducedMotion) {
         scatter = targetScatter;
-        pointerPower = targetPointerPower;
+        pointer.clear();
         burstAge = BURST_SECONDS;
         replayAge = REPLAY_SECONDS;
       }
@@ -601,43 +563,26 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas } = {}) {
     },
     setPointer(x, y) {
       const active = Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= width && y >= 0 && y <= height;
-      if (active) {
-        pointerX = x;
-        pointerY = y;
-      }
-      targetPointerPower = Number(active);
-      if (!canAnimate()) {
-        pointerPower = targetPointerPower;
-        draw();
-      }
+      if (canAnimate()) pointer.move(x, y, Number(active));
     },
     burst(x, y) {
-      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      if (!canAnimate() || !Number.isFinite(x) || !Number.isFinite(y)) return;
       burstX = x;
       burstY = y;
       burstAge = 0;
-      clearTimeout(clearBurst);
-      if (!canAnimate()) {
-        draw();
-        clearBurst = setTimeout(() => {
-          burstAge = BURST_SECONDS;
-          draw();
-        }, 110);
-      }
     },
     dispose() {
       disposed = true;
       updateAnimation();
-      clearTimeout(clearBurst);
       canvas.removeEventListener('webglcontextlost', stopOnContextLoss);
       if (giftWarmup) window.cancelIdleCallback(giftWarmup);
-      aurora.dispose();
+      environment.dispose();
       orbitGifts.dispose();
-      for (const drawCall of [ribbon, sprites]) {
-        gl.deleteBuffer(drawCall.buffer);
-        gl.deleteVertexArray(drawCall.vao);
-        gl.deleteProgram(drawCall.program);
+      for (const object of [ribbon, points]) {
+        object.geometry.dispose();
+        object.material.dispose();
       }
+      renderer.dispose();
     },
   };
 }

@@ -1,3 +1,5 @@
+import { drawMountains } from './mountains.js';
+
 const tau = Math.PI * 2;
 const horizonRatio = 0.655;
 
@@ -67,43 +69,6 @@ function paintAurora(ctx, width, height) {
   ctx.globalCompositeOperation = 'source-over';
 }
 
-function paintRidge(ctx, width, height, shore, seed, rise, base, snow) {
-  const random = seededRandom(seed);
-  const ridge = [];
-  const steps = width < 620 ? 32 : 67;
-  for (let i = -1; i <= steps + 1; i++) {
-    const x = i / steps;
-    const profile = 0.28 + 0.73 * (2 * Math.abs(x - 0.51)) ** 1.35;
-    const peaks = 0.34 + 0.39 * (0.5 + 0.5 * Math.sin(x * 21 + seed)) + random() * 0.37;
-    ridge.push([width * x, shore - height * rise * profile * peaks]);
-  }
-  const fill = ctx.createLinearGradient(0, shore - height * rise, 0, shore);
-  fill.addColorStop(0, snow);
-  fill.addColorStop(1, base);
-  ctx.fillStyle = fill;
-  ctx.beginPath();
-  ctx.moveTo(0, shore);
-  for (const [x, y] of ridge) ctx.lineTo(x, y);
-  ctx.lineTo(width, shore + 1);
-  ctx.fill();
-
-  ctx.fillStyle = '#b9ced8';
-  for (let i = 1; i < ridge.length - 1; i++) {
-    const [x, y] = ridge[i];
-    const [beforeX, beforeY] = ridge[i - 1];
-    const [afterX, afterY] = ridge[i + 1];
-    if (y > beforeY || y > afterY) continue;
-    ctx.globalAlpha = 0.019 + random() * 0.065;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(afterX, afterY);
-    ctx.lineTo(x + width * 0.017, shore - (shore - y) * 0.23);
-    ctx.lineTo((x + beforeX) / 2, (y * 2 + beforeY) / 3);
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-}
-
 function paintFallback(ctx, width, height, scattered) {
   const random = seededRandom(485);
   const radius = Math.min(width * 0.32, height * 0.255);
@@ -160,8 +125,8 @@ export function createLandscape(canvas) {
     const night = ctx.createLinearGradient(0, 0, 0, height);
     night.addColorStop(0, '#030b15');
     night.addColorStop(0.46, '#0a202a');
-    night.addColorStop(horizonRatio, '#31525d');
-    night.addColorStop(horizonRatio + 0.005, '#172f3b');
+    night.addColorStop(horizonRatio - .041, '#26434e');
+    night.addColorStop(horizonRatio + .015, '#172f3b');
     night.addColorStop(0.87, '#0b1c27');
     night.addColorStop(1, '#040b14');
     ctx.fillStyle = night;
@@ -177,9 +142,8 @@ export function createLandscape(canvas) {
     }
     if (!animatedAurora) paintAurora(ctx, width, height);
     haze(ctx, width * 0.49, shore * 0.91, width * 0.49, height * 0.19, '#517c8a52');
-    paintRidge(ctx, width, height, shore, 12, 0.151, '#162933', '#546b7c');
-    paintRidge(ctx, width, height, shore + height * 0.009, 125, 0.092, '#11232e', '#395669');
-    paintRidge(ctx, width, height, shore + height * 0.014, 91, 0.055, '#0e1f29', '#213c48');
+    drawMountains(ctx, width, height, shore);
+    if (animatedAurora) return;
 
     haze(ctx, width * 0.5, height * 0.814, Math.min(width * 0.34, height * 0.27), height * 0.085, '#d5ac742c');
     haze(ctx, width * 0.505, height * 0.801, Math.min(width * 0.28, height * 0.21), height * 0.029, '#fff0c32e');

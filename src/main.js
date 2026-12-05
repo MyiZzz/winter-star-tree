@@ -15,7 +15,8 @@ const sound = createSound();
 const atlas = createGiftAtlas();
 const giftCanvas = byId('gifts');
 const gifts = createGifts(giftCanvas, { reducedMotion: motion.matches, atlas });
-const landscape = createLandscape(byId('landscape'));
+const landscapeCanvas = byId('landscape');
+const landscape = createLandscape(landscapeCanvas);
 let spectacle;
 let scattered = false;
 let gesture;
@@ -40,11 +41,13 @@ function setMode(next) {
 function restoreScene() {
   canvas.hidden = false;
   try {
-    spectacle = createSpectacle(canvas, { reducedMotion: motion.matches, atlas });
+    landscape.setAnimatedAurora(true);
+    landscape.resize();
+    spectacle = createSpectacle(canvas, { reducedMotion: motion.matches, atlas, landscapeCanvas });
     replayButton.hidden = false;
-    stage.dataset.renderer = 'webgl';
+    stage.dataset.renderer = 'three';
   } catch (error) {
-    console.warn('WebGL 星树初始化失败，已启用静态场景。', error.message);
+    console.warn('Three.js 星树初始化失败，已启用静态场景。', error.message);
     canvas.hidden = true;
     replayButton.hidden = true;
     stage.dataset.renderer = 'canvas';

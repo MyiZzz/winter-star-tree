@@ -1,6 +1,6 @@
 # 冬夜星树
 
-极光扫过冰湖，霜白星尘托起一棵立体松树。香槟金光带绕过枝层，在树顶点亮五角星。
+青绿、冰蓝和浅紫极光掠过雪峰，倒映在冰湖上。霜白星尘托起立体松树，香槟金光带绕过枝层，在树顶点亮五角星。
 
 ![冬夜星树的实际网页](docs/preview.jpg)
 
@@ -8,7 +8,7 @@
 
 ## 玩法
 
-- 鼠标经过树梢时，附近星尘会让开并亮起。拖动或按方向键可以旋转。
+- 鼠标经过枝叶时，附近星尘会沿笔迹旋流，扫过的地方留一小段逐渐消散的亮尾。拖动或按方向键可以旋转。
 - 树上挂着 7 件饰物。点击、轻触或按回车，礼物从枝间随星尘散开，沿同一套轨道环绕。桌面有 42 件，普通手机宽度有 28 件，窄屏有 24 件，共 21 款。礼物、星尘和金色光带共用深度，转动时能看到它们相互遮挡。再点一次，挂饰随星尘回到原来的枝位。
 - 右上角的两个图标分别重放点亮过程和开启原创铃声。
 - 系统开启「减少动态效果」时，树形直接切换，礼物静止展示。
@@ -22,7 +22,7 @@ npm ci
 npm run dev
 ```
 
-`npm test` 检查礼物渲染的动画帧生命周期。`npm run build` 生成静态站点和可以直接双击的 `dist/冬夜星树.html`。交互使用原生 WebGL2，缺少 WebGL2 时用 Canvas 画出树与星海，并保留礼物的出场动画。网页的字体和图形均可离线加载。
+`npm test` 检查礼物动画和光标轨迹。`npm run build` 生成静态站点和可以直接双击的 `dist/冬夜星树.html`。正式版使用 Three.js 的 WebGL 渲染器。树与礼物在同一场景里绘制，湖面从实时渲染纹理采样两者的倒影，并叠加极光和冰山的镜像。缺少 WebGL2 时，由 Canvas 2D 绘制树与星海，并保留礼物的出场动画。字体、渲染库与图形均包含在离线版里。
 
 ## 设计参考
 
@@ -57,4 +57,8 @@ Create ONE polished wide 16:9 cinematic concept image for an original interactiv
 
 ### 四套渲染方案对照
 
-同一场景的 2,400 个粒子与 42 件礼物分别用原生 WebGL2、Three.js、Canvas 2D 和 WebGPU 实现。Apple M5 上的两轮 Chrome 实验中，三个 GPU 版本均约 60 FPS。原生 WebGL2 的桌面主线程渲染调用 P95 为 0.1 毫秒，是本轮测得的最低值。正式版继续用 WebGL2，让立体礼物、星尘和金色光带共享深度。切换方式、测试条件与完整数据见[四套渲染方案对照](https://github.com/MyiZzz/winter-star-tree/tree/codex/renderer-experiments/prototype/renderers)。
+同一场景的 2,400 个粒子与 42 件礼物分别用原生 WebGL2、Three.js、Canvas 2D 和 WebGPU 实现。Apple M5 上的两轮 Chrome 实验中，三个 GPU 版本均约 60 FPS。原生 WebGL2 的桌面主线程渲染调用 P95 为 0.1 毫秒，是本轮测得的最低值。当时的正式版选用原生 WebGL2。这是精简样例在该设备上的结果。切换方式、测试条件与完整数据见[四套渲染方案对照](https://github.com/MyiZzz/winter-star-tree/tree/codex/renderer-experiments/prototype/renderers)。
+
+### Three.js 正式版
+
+在 Apple M5 上用 Chrome 158 和 ANGLE Metal 对比 `77a0448`。桌面 1440 × 900 和手机模拟 390 × 844（DPR 2）各测两轮，第二轮交换版本顺序。Three.js 版在成树、礼物散开、持续环绕和收回时均约 60 FPS，帧间隔 P95 为 16.7–16.8 毫秒。桌面连续扫动光标时，帧间隔 P95 为 16.8 毫秒。极光与倒影使用缩小的渲染目标，最高每秒更新 30 次。迁移后 JavaScript gzip 体积由约 27 kB 增至 160 kB。

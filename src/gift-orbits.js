@@ -1,4 +1,4 @@
-import { createProgram } from './gl-program.js';
+import * as THREE from 'three';
 import { orbitSource } from './orbit.js';
 
 const branchOrnaments = new Map([
@@ -13,12 +13,12 @@ const CONTOUR_GRID = 32;
 const crossings = [[], [3, 0], [0, 1], [3, 1], [1, 2], [3, 0, 1, 2], [0, 2], [3, 2],
   [2, 3], [2, 0], [0, 1, 2, 3], [2, 1], [1, 3], [1, 0], [0, 3], []];
 
-const VERTEX = `#version 300 es
+const VERTEX = `
 precision highp float;
 precision highp int;
-layout(location=0) in vec4 aOrbit; // seed X, seed Y, lane, sprite index
-layout(location=1) in vec4 aStyle; // size, roll, opacity, layer
-layout(location=2) in vec4 aBranch; // tree position and attached ornament flag
+in vec4 aOrbit; // seed X, seed Y, lane, sprite index
+in vec4 aStyle; // size, roll, opacity, layer
+in vec4 aBranch; // tree position and attached ornament flag
 uniform vec2 uViewport;
 uniform vec2 uAtlasSize;
 uniform vec3 uClock; // scene time, orbit time, orbit yaw
@@ -150,7 +150,7 @@ void main() {
 }
 `;
 
-const FRAGMENT = `#version 300 es
+const FRAGMENT = `
 precision highp float;
 precision highp int;
 uniform sampler2D uAtlas;
@@ -289,107 +289,127 @@ function packItems(width, height, items) {
   return { data, ornamentCount: fixed.length };
 }
 
-export function createOrbitGifts(gl) {
-  const program = createProgram(gl, VERTEX, FRAGMENT);
-  const vao = gl.createVertexArray();
-  const buffer = gl.createBuffer();
-  const texture = gl.createTexture();
-  const edgeTexture = gl.createTexture();
-  const uniforms = Object.fromEntries(['uViewport', 'uAtlasSize', 'uClock', 'uPose', 'uWake', 'uAtlas', 'uEdges', 'uTreeView', 'uTreeAxes', 'uReveal']
-    .map(name => [name, gl.getUniformLocation(program, name)]));
-  gl.bindVertexArray(vao);
-  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-  for (let location = 0; location < 3; location++) {
-    gl.enableVertexAttribArray(location);
-    gl.vertexAttribPointer(location, 4, gl.FLOAT, false, 48, location * 16);
-    gl.vertexAttribDivisor(location, 1);
-  }
-  gl.bindVertexArray(null);
-  gl.useProgram(program);
-  gl.uniform1i(uniforms.uAtlas, 0);
-  gl.uniform1i(uniforms.uEdges, 1);
-  gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(gl.TEXTURE_2D, texture);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.activeTexture(gl.TEXTURE1);
-  gl.bindTexture(gl.TEXTURE_2D, edgeTexture);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-  gl.activeTexture(gl.TEXTURE0);
+function giftGeometry(buffer, vertexCount) {
+  const geometry = new THREE.InstancedBufferGeometry();
+  // Three uses the position count for the draw. The shader builds positions from gl_VertexID.
+  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(vertexCount * 3), 3));
+  geometry.setAttribute('aOrbit', new THREE.InterleavedBufferAttribute(buffer, 4, 0));
+  geometry.setAttribute('aStyle', new THREE.InterleavedBufferAttribute(buffer, 4, 4));
+  geometry.setAttribute('aBranch', new THREE.InterleavedBufferAttribute(buffer, 4, 8));
+  geometry.instanceCount = 0;
+  return geometry;
+}
 
-  let lastAtlas;
+export function createOrbitGifts() {
+  const uniforms = {
+    uViewport: { value: new THREE.Vector2() },
+    uAtlasSize: { value: new THREE.Vector2() },
+    uClock: { value: new THREE.Vector3() },
+    uPose: { value: new THREE.Vector3() },
+    uTreeView: { value: new THREE.Vector3() },
+    uTreeAxes: { value: new THREE.Vector4() },
+    uReveal: { value: 1 },
+    uAtlas: { value: null },
+    uEdges: { value: null },
+  };
+  const material = {
+    vertexShader: VERTEX,
+    fragmentShader: FRAGMENT,
+    glslVersion: THREE.GLSL3,
+    transparent: true,
+    depthTest: true,
+    depthFunc: THREE.LessEqualDepth,
+    side: THREE.DoubleSide,
+    forceSinglePass: true,
+    toneMapped: false,
+  };
+  const solid = new THREE.Mesh(undefined, new THREE.RawShaderMaterial({
+    ...material,
+    uniforms: { ...uniforms, uWake: { value: 0 } },
+    depthWrite: true,
+  }));
+  const wakes = new THREE.Mesh(undefined, new THREE.RawShaderMaterial({
+    ...material,
+    uniforms: { ...uniforms, uWake: { value: 1 } },
+    depthWrite: false,
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.SrcAlphaFactor,
+    blendDst: THREE.OneFactor,
+    blendSrcAlpha: THREE.OneFactor,
+    blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+  }));
+  solid.renderOrder = 1;
+  wakes.renderOrder = 2;
+  solid.frustumCulled = false;
+  wakes.frustumCulled = false;
+  const group = new THREE.Group();
+  group.add(solid, wakes);
+  group.visible = false;
+
+  let atlasImage;
+  let buffer;
   let vertexCount = 0;
   let count = 0;
   let ornamentCount = 0;
   let disposed = false;
 
   return {
+    group,
     setLayout({ width, height, atlas, items }) {
       if (disposed || !items.length) return;
-      if (atlas !== lastAtlas) {
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, texture);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas);
-        gl.generateMipmap(gl.TEXTURE_2D);
+      const atlasChanged = atlasImage !== atlas;
+      if (atlasChanged) {
         const outline = outlineTexture(atlas);
-        gl.activeTexture(gl.TEXTURE1);
-        gl.bindTexture(gl.TEXTURE_2D, edgeTexture);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, outline.width, outline.height, 0, gl.RGBA, gl.FLOAT, outline.data);
-        gl.activeTexture(gl.TEXTURE0);
+        const texture = new THREE.CanvasTexture(atlas);
+        texture.flipY = false;
+        const edges = new THREE.DataTexture(outline.data, outline.width, outline.height, THREE.RGBAFormat, THREE.FloatType);
+        edges.needsUpdate = true;
+        uniforms.uAtlas.value?.dispose();
+        uniforms.uEdges.value?.dispose();
+        uniforms.uAtlas.value = texture;
+        uniforms.uEdges.value = edges;
+        uniforms.uAtlasSize.value.set(atlas.width, atlas.height);
+        atlasImage = atlas;
         vertexCount = (outline.width + 2) * 6;
-        gl.useProgram(program);
-        gl.uniform2f(uniforms.uAtlasSize, atlas.width, atlas.height);
-        lastAtlas = atlas;
       }
       const layout = packItems(width, height, items);
       count = items.length;
       ornamentCount = layout.ornamentCount;
-      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-      gl.bufferData(gl.ARRAY_BUFFER, layout.data, gl.DYNAMIC_DRAW);
-    },
-    draw({ time, width, height, scatter, reducedMotion, yaw, orbitTime, orbitYaw, scale, center, cos, sin, tiltCos, tiltSin, reveal }) {
-      const visibleCount = scatter < .08 ? ornamentCount : count;
-      if (!visibleCount || !lastAtlas || disposed) return false;
-      gl.useProgram(program);
-      gl.bindVertexArray(vao);
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, edgeTexture);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, texture);
-      gl.uniform2f(uniforms.uViewport, width, height);
-      gl.uniform3f(uniforms.uClock, time, orbitTime, orbitYaw);
-      gl.uniform3f(uniforms.uPose, yaw, scatter, Number(!reducedMotion));
-      gl.uniform3f(uniforms.uTreeView, scale * 2 / width, scale * 2 / height, center);
-      gl.uniform4f(uniforms.uTreeAxes, cos, sin, tiltCos, tiltSin);
-      gl.uniform1f(uniforms.uReveal, reveal);
-      gl.uniform1i(uniforms.uWake, 0);
-      gl.enable(gl.DEPTH_TEST);
-      gl.depthFunc(gl.LEQUAL);
-      gl.depthMask(true);
-      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, vertexCount, visibleCount);
-
-      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      if (!reducedMotion && scatter > .10) {
-        gl.uniform1i(uniforms.uWake, 1);
-        gl.depthMask(false);
-        gl.drawArraysInstanced(gl.TRIANGLES, 0, WAKE_POINTS * 6, count);
+      if (atlasChanged || buffer?.array.length !== layout.data.length) {
+        solid.geometry.dispose();
+        wakes.geometry.dispose();
+        buffer = new THREE.InstancedInterleavedBuffer(layout.data, 12).setUsage(THREE.DynamicDrawUsage);
+        solid.geometry = giftGeometry(buffer, vertexCount);
+        wakes.geometry = giftGeometry(buffer, WAKE_POINTS * 6);
+      } else {
+        buffer.array = layout.data;
+        buffer.needsUpdate = true;
       }
-      gl.depthMask(true);
-      gl.disable(gl.DEPTH_TEST);
-      return true;
+    },
+    update({ time, width, height, scatter, reducedMotion, yaw, orbitTime, orbitYaw, scale, center, cos, sin, tiltCos, tiltSin, reveal }) {
+      const visibleCount = scatter < .08 ? ornamentCount : count;
+      group.visible = Boolean(visibleCount && atlasImage && !disposed);
+      if (!group.visible) return;
+      uniforms.uViewport.value.set(width, height);
+      uniforms.uClock.value.set(time, orbitTime, orbitYaw);
+      uniforms.uPose.value.set(yaw, scatter, Number(!reducedMotion));
+      uniforms.uTreeView.value.set(scale * 2 / width, scale * 2 / height, center);
+      uniforms.uTreeAxes.value.set(cos, sin, tiltCos, tiltSin);
+      uniforms.uReveal.value = reveal;
+      solid.geometry.instanceCount = visibleCount;
+      wakes.visible = !reducedMotion && scatter > .10;
+      wakes.geometry.instanceCount = count;
     },
     dispose() {
       if (disposed) return;
       disposed = true;
-      gl.deleteBuffer(buffer);
-      gl.deleteVertexArray(vao);
-      gl.deleteTexture(texture);
-      gl.deleteTexture(edgeTexture);
-      gl.deleteProgram(program);
+      group.visible = false;
+      uniforms.uAtlas.value?.dispose();
+      uniforms.uEdges.value?.dispose();
+      for (const mesh of group.children) {
+        mesh.geometry.dispose();
+        mesh.material.dispose();
+      }
     },
   };
 }
