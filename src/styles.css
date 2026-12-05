@@ -45,7 +45,7 @@ body { margin: 0; }
     linear-gradient(0deg, #02080c78, transparent 28%);
 }
 
-.banked-camera .vignette {
+.wide-lake .vignette {
   background:
     radial-gradient(ellipse at 50% 43%, transparent 57%, #02080c53),
     linear-gradient(0deg, #02080c55, transparent 22%);
@@ -64,7 +64,7 @@ body { margin: 0; }
   pointer-events: none;
 }
 
-.banked-camera .wordmark {
+.wide-lake .wordmark {
   --wordmark-stretch: 1.1;
   left: 29%;
   font-size: clamp(34px, min(6.1vw, 9.1svh), 126px);
@@ -109,7 +109,7 @@ body { margin: 0; }
   mask-image: linear-gradient(to top, #0009, #0005 22%, transparent 68%);
 }
 
-.banked-camera .wordmark-reflection { display: none; }
+.wide-lake .wordmark-reflection { display: none; }
 
 .tools {
   position: absolute;

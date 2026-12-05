@@ -26,7 +26,6 @@ uniform vec3 uClock; // scene time, orbit time, orbit yaw
 uniform vec3 uPose; // camera yaw, scatter, motion
 uniform vec3 uTreeView;
 uniform vec4 uTreeAxes;
-uniform vec2 uCameraRoll;
 uniform float uTreeX;
 uniform float uMirrored;
 uniform float uReveal;
@@ -56,7 +55,7 @@ const float thicknesses[21] = float[21](
 
 vec4 giftView(vec3 world, float mirrored) {
   return projectLakeTree(world, vec2(1.0, 0.0), uTreeAxes.zw,
-    vec4(uTreeView, 1.0), uTreeX, mirrored, uCameraRoll);
+    vec4(uTreeView, 1.0), uTreeX, mirrored);
 }
 
 vec3 giftWorldPosition(vec3 orbit, float phase, float amount) {
@@ -70,7 +69,7 @@ vec3 giftWorldPosition(vec3 orbit, float phase, float amount) {
     vec2(1.0 - pad.x, 1.0 - pad.y));
   vec2 curl = vec2(sin(phase * 6.2831), .8) * sin(amount * 3.14159) * .12;
   orbit.xy += curl;
-  vec3 destination = lakeOrbitPosition(orbit, uTreeAxes.zw, vec4(uTreeView, 1.0), uTreeX, uCameraRoll);
+  vec3 destination = lakeOrbitPosition(orbit, uTreeAxes.zw, vec4(uTreeView, 1.0), uTreeX);
   return mix(branch, destination, amount);
 }
 
@@ -328,7 +327,6 @@ export function createOrbitGifts() {
     uPose: { value: new THREE.Vector3() },
     uTreeView: { value: new THREE.Vector3() },
     uTreeAxes: { value: new THREE.Vector4() },
-    uCameraRoll: { value: new THREE.Vector2(1, 0) },
     uTreeX: { value: 0.5 },
     uMirrored: { value: 0 },
     uReveal: { value: 1 },
@@ -409,7 +407,7 @@ export function createOrbitGifts() {
         buffer.needsUpdate = true;
       }
     },
-    update({ time, width, height, scatter, reducedMotion, yaw, orbitTime, orbitYaw, scale, center, treeX, cos, sin, tiltCos, tiltSin, rollCos, rollSin, reveal, mirrored }) {
+    update({ time, width, height, scatter, reducedMotion, yaw, orbitTime, orbitYaw, scale, center, treeX, cos, sin, tiltCos, tiltSin, reveal, mirrored }) {
       const visibleCount = scatter < .08 ? ornamentCount : count;
       group.visible = Boolean(visibleCount && atlasImage && !disposed);
       if (!group.visible) return;
@@ -418,7 +416,6 @@ export function createOrbitGifts() {
       uniforms.uPose.value.set(yaw, scatter, Number(!reducedMotion));
       uniforms.uTreeView.value.set(scale * 2 / width, scale * 2 / height, center);
       uniforms.uTreeAxes.value.set(cos, sin, tiltCos, tiltSin);
-      uniforms.uCameraRoll.value.set(rollCos, rollSin);
       uniforms.uTreeX.value = treeX;
       uniforms.uMirrored.value = Number(mirrored);
       uniforms.uReveal.value = reveal;
