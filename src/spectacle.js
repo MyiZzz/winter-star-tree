@@ -151,12 +151,9 @@ const PROJECTION = `
   uniform vec3 uBurst;   // CSS-local X/Y, seconds since click
   uniform float uReveal;
 
-  vec3 projectTree(vec3 position) {
-    float x = position.x * uTurn.x + position.z * uTurn.y;
-    float z = position.z * uTurn.x - position.x * uTurn.y;
-    float y = position.y * uTilt.x - z * uTilt.y;
-    float perspective = 11.0 / (11.0 - z * .39);
-    return vec3(vec2(x, y) * uView.xy * perspective + vec2(0.0, uView.z), perspective);
+  ${orbitSource}
+  vec4 projectTree(vec3 position) {
+    return winterTree(position, uTurn, uTilt, uView.xyz);
   }
 
   vec2 interact(vec2 clip, float phase, float strength, out float energy) {
@@ -195,7 +192,6 @@ layout(location=3) in vec3 aColor;
 uniform float uScale;
 uniform float uMaxPoint;
 ${PROJECTION}
-${orbitSource}
 out vec3 vColor;
 out float vAlpha;
 out float vFlare;
@@ -213,20 +209,20 @@ void main() {
     position = vec3(cos(angle) * radius, -2.41 + uReveal * 5.35, sin(angle) * radius);
     position = mix(position, aPosition, smoothstep(.9, 1.0, uReveal));
   }
-  vec3 view = projectTree(position);
-  float amount = smoothstep(phase * .16, .8 + phase * .2, uScatter);
+  vec4 view = projectTree(position);
+  float amount = winterScatter(phase, uScatter);
   float influence = float(kind < 3.0);
   float size = aStyle.x * uScale * mix(view.z, 1.0, amount);
   float shimmer = .77 + .23 * wave;
   float alpha = aStyle.y * (.79 + .21 * shimmer);
-  float orbitDepth = 0.0;
+  float orbitDepth = view.w;
 
   if (kind < 3.0) {
     if (amount > .0) {
       vec3 orbit = starOrbit(aOrbit.xy, phase * 2.0 - 1.0, uOrbitClock, uOrbitYaw);
       vec2 ribbonCurl = vec2(sin(phase * 6.2831), 0.8) * sin(amount * 3.14159) * .12;
       view.xy = mix(view.xy, orbit.xy + ribbonCurl, amount);
-      orbitDepth = orbit.z * amount;
+      orbitDepth = mix(view.w, orbit.z, amount);
       alpha *= 1.0 + orbitDepth * .20;
     }
     alpha *= 1.0 - smoothstep(-.16, .13, aPosition.y - (uReveal * 5.67 - 2.47));
@@ -253,7 +249,7 @@ void main() {
   view.xy = interact(view.xy, phase, influence, energy);
   gl_Position = vec4(view.xy, -.44 * orbitDepth, 1.0);
   gl_PointSize = clamp(size * (1.0 + energy * .32) * uView.w, 1.0, uMaxPoint);
-  vColor = mix(aColor, vec3(1.0, .97, .81), energy * .57);
+  vColor = mix(aColor, vec3(1.0, .97, .81), energy * .57) * winterLight(view.xy, orbitDepth, uTime, amount);
   vAlpha = min(1.0, alpha * (1.0 + energy * 1.06));
   vFlare = smoothstep(5.5, 10.1, aStyle.x) * (1.0 - .62 * amount);
   vKind = int(kind);
@@ -303,11 +299,11 @@ out float vTravel;
 out float vEnergy;
 
 void main() {
-  vec2 center = projectTree(aPosition).xy;
-  vec2 tangent = (projectTree(aPosition + aDirection).xy - center) * uViewport;
+  vec4 center = projectTree(aPosition);
+  vec2 tangent = (projectTree(aPosition + aDirection).xy - center.xy) * uViewport;
   vec2 normal = normalize(vec2(-tangent.y, tangent.x));
-  center = interact(center, aPath.x, .38, vEnergy);
-  gl_Position = vec4(center + normal * aPath.y * 3.25 / uViewport, 0.0, 1.0);
+  center.xy = interact(center.xy, aPath.x, .38, vEnergy);
+  gl_Position = vec4(center.xy + normal * aPath.y * 3.25 / uViewport, -.44 * center.w, 1.0);
   vSide = aPath.y;
   vTravel = aPath.x;
 }
@@ -408,7 +404,8 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas } = {}) {
   let targetScatter = 0;
   let orbitEpoch = 0;
   let orbitStartYaw = 0.43;
-  let giftOrigin;
+  let giftLayoutReady = false;
+  let giftWarmup = 0;
   let yaw = 0.43;
   let targetYaw = yaw;
   let pitch = 0.128;
@@ -437,15 +434,16 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas } = {}) {
     const tiltSin = Math.sin(pitch);
     const progress = replayAge / REPLAY_SECONDS;
     const reveal = progress * progress * (3 - 2 * progress);
-    render(ribbon, cos, sin, tiltCos, tiltSin, reveal);
     const giftsVisible = orbitGifts.draw({
       time: elapsed, width, height, scatter, reducedMotion, yaw,
       orbitTime: Math.max(0, elapsed - orbitEpoch), orbitYaw: yaw - orbitStartYaw,
+      scale, center, cos, sin, tiltCos, tiltSin, reveal,
     });
     if (giftsVisible) {
       gl.enable(gl.DEPTH_TEST);
       gl.depthMask(false);
     }
+    render(ribbon, cos, sin, tiltCos, tiltSin, reveal);
     render(sprites, cos, sin, tiltCos, tiltSin, reveal);
     if (giftsVisible) {
       gl.depthMask(true);
@@ -521,13 +519,17 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas } = {}) {
     const narrow = width / height < .77;
     scale = Math.min(height * .109, width * (narrow ? .177 : .165));
     center = narrow ? .081 : .027;
-    if (giftOrigin) {
-      orbitGifts.resize({
-        width, height, x: giftOrigin.x * width, y: giftOrigin.y * height,
-        items: placeGifts(width, height, giftOrigin),
-      });
-    }
+    if (giftLayoutReady) stageGifts();
     draw();
+  }
+
+  function stageGifts() {
+    if (disposed || contextLost || !atlas) return;
+    if (giftWarmup) window.cancelIdleCallback(giftWarmup);
+    giftWarmup = 0;
+    const origin = { x: .5, y: .47, side: 1 };
+    orbitGifts.setLayout({ width, height, atlas: atlas.get(), items: placeGifts(width, height, origin) });
+    giftLayoutReady = true;
   }
 
   function stopOnContextLoss() {
@@ -537,6 +539,16 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas } = {}) {
 
   canvas.addEventListener('webglcontextlost', stopOnContextLoss);
   resize();
+  if (window.requestIdleCallback) {
+    giftWarmup = window.requestIdleCallback(() => {
+      giftWarmup = 0;
+      stageGifts();
+      draw();
+    }, { timeout: 540 });
+  } else {
+    stageGifts();
+    draw();
+  }
   updateAnimation();
 
   return {
@@ -559,7 +571,8 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas } = {}) {
       draw();
     },
     setScatter(value) {
-      if (value && !targetScatter) {
+      if (value && !giftLayoutReady) stageGifts();
+      if (value && !targetScatter && scatter < .05) {
         orbitEpoch = elapsed;
         orbitStartYaw = yaw;
       }
@@ -569,21 +582,6 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas } = {}) {
         scatter = targetScatter;
         draw();
       }
-    },
-    launchGifts(x, y) {
-      giftOrigin = {
-        x: Math.max(0, Math.min(1, x / width)), y: Math.max(0, Math.min(1, y / height)),
-        side: x < width / 2 ? -1 : 1,
-      };
-      orbitGifts.launch({
-        width, height, x, y, time: elapsed, atlas: atlas.get(), items: placeGifts(width, height, giftOrigin),
-      });
-      if (!canAnimate()) draw();
-    },
-    dismissGifts() {
-      giftOrigin = undefined;
-      orbitGifts.dismiss(elapsed);
-      if (!canAnimate()) draw();
     },
     replay() {
       targetScatter = 0;
@@ -632,6 +630,7 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas } = {}) {
       updateAnimation();
       clearTimeout(clearBurst);
       canvas.removeEventListener('webglcontextlost', stopOnContextLoss);
+      if (giftWarmup) window.cancelIdleCallback(giftWarmup);
       aurora.dispose();
       orbitGifts.dispose();
       for (const drawCall of [ribbon, sprites]) {

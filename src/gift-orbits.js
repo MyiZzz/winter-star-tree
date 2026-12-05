@@ -1,7 +1,10 @@
 import { createProgram } from './gl-program.js';
 import { orbitSource } from './orbit.js';
 
-const RETURN_SECONDS = 0.52;
+const branchOrnaments = new Map([
+  [2, [0.65, 1.44]], [20, [0.48, 2.74]], [15, [0.35, 0.58]],
+  [1, [0.23, 2.48]], [17, [0.53, 0.18]], [18, [0.29, 4.23]], [19, [0.42, 5.67]],
+]);
 const WAKE_POINTS = 6;
 const ATLAS_COLUMNS = 6;
 const TILE_SIZE = 144;
@@ -14,18 +17,21 @@ const VERTEX = `#version 300 es
 precision highp float;
 precision highp int;
 layout(location=0) in vec4 aOrbit; // seed X, seed Y, lane, sprite index
-layout(location=1) in vec4 aStyle; // size, roll, delay, duration
-layout(location=2) in vec4 aFlight; // launch X/Y in clip space, arc, opacity
-layout(location=3) in float aLayer;
+layout(location=1) in vec4 aStyle; // size, roll, opacity, layer
+layout(location=2) in vec4 aBranch; // tree position and attached ornament flag
 uniform vec2 uViewport;
 uniform vec2 uAtlasSize;
-uniform vec3 uClock; // launch age, orbit time, orbit yaw
-uniform vec3 uPose; // camera yaw, return, motion
+uniform vec3 uClock; // scene time, orbit time, orbit yaw
+uniform vec3 uPose; // camera yaw, scatter, motion
+uniform vec3 uTreeView;
+uniform vec4 uTreeAxes;
+uniform float uReveal;
 uniform int uWake;
 uniform highp sampler2D uEdges;
 out vec2 vUV;
 out float vOpacity;
 flat out float vDepthLight;
+flat out vec3 vSceneLight;
 flat out float vFace;
 flat out float vType;
 
@@ -36,16 +42,12 @@ const vec2 corners[6] = vec2[6](
   vec2(-.5, .5), vec2(.5, -.5), vec2(.5, .5)
 );
 
-vec3 opening(vec3 orbit, float time) {
-  float progress = clamp((time - aStyle.z) / aStyle.w, 0.0, 1.0);
-  float arrive = 1.0 - pow(1.0 - progress, 3.2);
-  float retreat = uPose.y * uPose.y * (3.0 - 2.0 * uPose.y);
+vec3 giftPosition(vec4 tree, vec3 orbit, float phase, float amount) {
   vec2 pad = aStyle.x * .91 / uViewport;
   orbit.xy = clamp(orbit.xy, vec2(-1.0 + pad.x, -.64 + pad.y * .38),
     vec2(1.0 - pad.x, 1.0 - pad.y));
-  vec3 position = mix(vec3(aFlight.xy, .35), orbit, arrive * (1.0 - retreat));
-  position.y += sin(progress * 3.14159265) * aFlight.z * (1.0 - retreat);
-  return position;
+  vec2 curl = vec2(sin(phase * 6.2831), .8) * sin(amount * 3.14159) * .12;
+  return mix(vec3(tree.xy, tree.w), vec3(orbit.xy + curl, orbit.z), amount);
 }
 
 vec3 rotateGift(vec3 point, float yaw, float pitch, float roll) {
@@ -64,37 +66,41 @@ vec3 rotateGift(vec3 point, float yaw, float pitch, float roll) {
 void main() {
   int plane = gl_VertexID / 6;
   vec2 corner = corners[gl_VertexID % 6];
-  float age = uClock.x;
-  float progress = clamp((age - aStyle.z) / aStyle.w, 0.0, 1.0);
-  float retreat = uPose.y;
   float phase = float(gl_InstanceID) * 1.883 + aOrbit.w * .477;
+  float seed = fract(phase * .159154943);
+  float amount = winterScatter(seed, uPose.y);
+  float layer = aStyle.w;
+  float reveal = 1.0 - smoothstep(-.12, .18, aBranch.y - (uReveal * 5.67 - 2.47));
+  float presence = mix(aBranch.w * reveal, 1.0, smoothstep(.10, .61, amount));
+  vec4 tree = winterTree(aBranch.xyz, uTreeAxes.xy, uTreeAxes.zw, uTreeView);
   vOpacity = .0;
   vUV = corner + .5;
   vFace = 1.0;
   vDepthLight = 1.0;
+  vSceneLight = vec3(1.0);
   vType = aOrbit.w;
   gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
 
+  if (presence < .025) return;
   if (uWake == 1) {
-    if (aLayer > 1.5 || (aLayer > .5 && gl_InstanceID % 4 != 0)) return;
+    if (layer > 1.5 || (layer > .5 && gl_InstanceID % 4 != 0)) return;
     float step = float(plane) + 1.0;
     float offset = step * (.064 + .022 * fract(phase));
-    if (age - offset < aStyle.z) return;
     vec3 orbit = starOrbit(aOrbit.xy, aOrbit.z, max(0.0, uClock.y - offset), uClock.z);
-    vec3 center = opening(orbit, age - offset);
+    vec3 center = giftPosition(tree, orbit, seed, amount);
     float sparkle = .65 + .35 * sin(phase + step * 1.77 + uClock.y * 4.4);
-    float embark = 1.0 - smoothstep(.62, .98, progress);
+    float embark = 1.0 - smoothstep(.62, .98, amount);
     float size = (2.9 + sparkle * 2.7 + embark * 2.2) * (1.0 - step * .072);
     center.xy += vec2(cos(phase + step * 5.2), sin(phase + step * 3.65))
       * step * (1.3 + embark * .58) / uViewport;
-    vOpacity = (embark * .56 + .31) * (1.0 - step * .12) * (1.0 - retreat)
-      * (1.0 + orbit.z * .23) * sparkle;
+    vOpacity = (embark * .42 + .40) * (1.0 - step * .12)
+      * smoothstep(.06, .35, amount) * presence * (1.0 + orbit.z * .23) * sparkle;
+    vSceneLight = winterLight(center.xy, center.z, uClock.x, amount);
     gl_Position = vec4(center.xy + corner * size * 2.0 / uViewport,
       -center.z * .44 + .011, 1.0);
     return;
   }
 
-  if (age < aStyle.z) return;
   bool wall = plane >= 2;
   vec2 surface = vec2(corner.x + .5, .5 - corner.y);
   vec2 textureUV = surface;
@@ -110,20 +116,19 @@ void main() {
     face = corner.y + .5;
   }
   vec3 orbit = starOrbit(aOrbit.xy, aOrbit.z, uClock.y, uClock.z);
-  vec3 center = opening(orbit, age);
-  float arrive = smoothstep(0.0, .32, progress);
-  float perspective = 1.0 + center.z * .27;
-  float size = aStyle.x * perspective * mix(.43, 1.0, arrive) * (1.0 - retreat * .51);
+  vec3 center = giftPosition(tree, orbit, seed, amount);
+  float treeSize = min(aStyle.x * .64, uTreeView.y * uViewport.y * .225) * tree.z;
+  float size = mix(treeSize, aStyle.x * (1.0 + orbit.z * .27), amount);
 
   bool parcel = aOrbit.w == 0.0 || (aOrbit.w >= 5.0 && aOrbit.w <= 8.0);
-  float thickness = parcel ? .32 : (aLayer < .5 ? .195 : .155);
+  float thickness = parcel ? .32 : (layer < .5 ? .195 : .155);
   float relief = (face - .5) * thickness;
-  float localYaw = (.57 * sin(phase + uClock.y * .78) +
-    .38 * sin(phase * .48 + uPose.x * .8)) * mix(.63, 1.0, uPose.z);
+  float freeYaw = .57 * sin(phase + uClock.y * .78) + .38 * sin(phase * .48 + uPose.x * .8);
+  float localYaw = mix(sin(phase * .33 + atan(uTreeAxes.y, uTreeAxes.x)) * .49, freeYaw, amount);
   float localPitch = (.29 * sin(phase * 1.23 - uClock.y * .83) + orbit.z * .16)
     * mix(.73, 1.0, uPose.z);
   float roll = aStyle.y + (.12 * sin(phase + uClock.y * 1.07) + orbit.z * .13) * uPose.z;
-  roll += sin(progress * 3.14159265) * aStyle.y * .8 * uPose.z;
+  roll += sin(amount * 3.14159265) * aStyle.y * .8 * uPose.z;
   float taper = mix(.92, 1.0, face);
   vec2 planePoint = (surface - .5) * vec2(1.0, -1.0);
   vec3 local = rotateGift(vec3(planePoint * taper, relief), localYaw, localPitch, roll) * size;
@@ -138,7 +143,8 @@ void main() {
     vec3 normal = rotateGift(vec3(-inner.x, inner.y, 0.0), localYaw, localPitch, roll);
     vDepthLight *= .57 + max(0.0, dot(normal, vec3(-.61, .68, .36))) * .31;
   }
-  vOpacity = aFlight.w * smoothstep(0.0, .20, progress) * (1.0 - retreat);
+  vOpacity = mix(.97, aStyle.z, amount) * presence;
+  vSceneLight = winterLight(center.xy, center.z, uClock.x, amount);
   gl_Position = vec4(center.xy + local.xy * 2.0 / uViewport,
     -center.z * .44 - local.z * 1.5 / uViewport.y, 1.0);
 }
@@ -152,6 +158,7 @@ uniform int uWake;
 in vec2 vUV;
 in float vOpacity;
 flat in float vDepthLight;
+flat in vec3 vSceneLight;
 flat in float vFace;
 flat in float vType;
 out vec4 color;
@@ -165,7 +172,7 @@ void main() {
     float rays = exp(-min(abs(d.x), abs(d.y)) * 27.0) * ash;
     float alpha = (.77 * ash * ash + rays * .24) * vOpacity;
     vec3 tint = mod(vType, 4.0) < 1.0 ? vec3(.72, .98, .91) : vec3(1.0, .85, .54);
-    color = vec4(tint, alpha);
+    color = vec4(tint * vSceneLight, alpha);
     return;
   }
 
@@ -176,7 +183,7 @@ void main() {
   vec3 surface = art.rgb;
   if (wall) surface = mix(vec3(.41, .27, .16), surface, smoothstep(.11, .45, art.a));
   else if (!front) surface *= .64;
-  color = vec4(surface * vDepthLight, (wall ? 1.0 : art.a) * vOpacity);
+  color = vec4(surface * vDepthLight * vSceneLight, (wall ? 1.0 : art.a) * vOpacity);
 }
 `;
 
@@ -243,32 +250,43 @@ function outlineTexture(atlas) {
   return { data, width, height: tiles };
 }
 
-function packItems(width, height, x, y, items) {
-  const data = new Float32Array(items.length * 13);
-  items.forEach((item, index) => {
+function packItems(width, height, items) {
+  const fixed = [];
+  const interior = [];
+  const attachedTypes = new Set();
+  items.forEach((item) => {
+    const anchor = branchOrnaments.get(item.type);
+    if (anchor && !attachedTypes.has(item.type)) {
+      fixed.push({ item, anchor });
+      attachedTypes.add(item.type);
+    } else {
+      interior.push({ item });
+    }
+  });
+  const ordered = [...fixed, ...interior];
+  const data = new Float32Array(ordered.length * 12);
+  ordered.forEach(({ item, anchor }, index) => {
     const screenX = item.endX * 2 / width - 1;
     const screenY = 1 - item.endY * 2 / height;
     const lane = Math.max(-.9, Math.min(.9, (screenY - .061) * .98 + (.9 - item.layer) * .07));
     let seedX = screenX / .952;
     let seedY = -(screenY - .061 - lane * .292 - seedX * .093) / .628;
-    // Account for the same perspective term as the shader when deriving the launch composition.
+    // Invert the orbital projection at the opening frame to preserve the staggered gift layout.
     for (let iteration = 0; iteration < 3; iteration++) {
       const perspective = 1 + .13 * (seedY * .92 + lane * .078);
       seedX = screenX / (.952 * perspective);
       seedY = -((screenY - .061) / perspective - lane * .292 - seedX * .093) / .628;
     }
     const edge = Math.max(1, Math.hypot(seedX, seedY) / .96);
-    const angle = index * 2.39996;
-    const startX = item.x ?? x + Math.cos(angle) * item.size * .1;
-    const startY = item.y ?? y + Math.sin(angle) * item.size * .1;
+    const [t, angle] = anchor ?? [Math.max(.12, Math.min(.75, .37 + screenY * .64)), index * 2.39996];
+    const radius = 2.22 * (1 - t) ** .87 * (anchor ? .92 : .39 + .38 * ((index * .618) % 1));
     data.set([
       seedX / edge, seedY / edge, lane, item.type,
-      item.size, item.tilt, item.start, item.duration,
-      startX * 2 / width - 1, 1 - startY * 2 / height,
-      (item.arc ?? 12) * 2 / height, item.opacity, item.layer,
-    ], index * 13);
+      item.size, item.tilt, item.opacity, item.layer,
+      Math.cos(angle) * radius, t * 5.34 - 2.50, Math.sin(angle) * radius, Number(Boolean(anchor)),
+    ], index * 12);
   });
-  return data;
+  return { data, ornamentCount: fixed.length };
 }
 
 export function createOrbitGifts(gl) {
@@ -277,13 +295,13 @@ export function createOrbitGifts(gl) {
   const buffer = gl.createBuffer();
   const texture = gl.createTexture();
   const edgeTexture = gl.createTexture();
-  const uniforms = Object.fromEntries(['uViewport', 'uAtlasSize', 'uClock', 'uPose', 'uWake', 'uAtlas', 'uEdges']
+  const uniforms = Object.fromEntries(['uViewport', 'uAtlasSize', 'uClock', 'uPose', 'uWake', 'uAtlas', 'uEdges', 'uTreeView', 'uTreeAxes', 'uReveal']
     .map(name => [name, gl.getUniformLocation(program, name)]));
   gl.bindVertexArray(vao);
   gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-  for (let location = 0; location < 4; location++) {
+  for (let location = 0; location < 3; location++) {
     gl.enableVertexAttribArray(location);
-    gl.vertexAttribPointer(location, location === 3 ? 1 : 4, gl.FLOAT, false, 52, location * 16);
+    gl.vertexAttribPointer(location, 4, gl.FLOAT, false, 48, location * 16);
     gl.vertexAttribDivisor(location, 1);
   }
   gl.bindVertexArray(null);
@@ -305,19 +323,11 @@ export function createOrbitGifts(gl) {
   let lastAtlas;
   let vertexCount = 0;
   let count = 0;
-  let launchedAt = 0;
-  let dismissedAt = null;
+  let ornamentCount = 0;
   let disposed = false;
 
-  function setLayout({ width, height, x, y, items }) {
-    if (disposed || width <= 0 || height <= 0) return;
-    count = items.length;
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, packItems(width, height, x, y, items), gl.DYNAMIC_DRAW);
-  }
-
   return {
-    launch({ width, height, x, y, time, atlas, items }) {
+    setLayout({ width, height, atlas, items }) {
       if (disposed || !items.length) return;
       if (atlas !== lastAtlas) {
         gl.activeTexture(gl.TEXTURE0);
@@ -334,24 +344,15 @@ export function createOrbitGifts(gl) {
         gl.uniform2f(uniforms.uAtlasSize, atlas.width, atlas.height);
         lastAtlas = atlas;
       }
-      launchedAt = time;
-      dismissedAt = null;
-      setLayout({ width, height, x, y, items });
+      const layout = packItems(width, height, items);
+      count = items.length;
+      ornamentCount = layout.ornamentCount;
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.bufferData(gl.ARRAY_BUFFER, layout.data, gl.DYNAMIC_DRAW);
     },
-    dismiss(time) {
-      if (count && dismissedAt === null) dismissedAt = time;
-    },
-    resize(layout) {
-      if (count) setLayout(layout);
-    },
-    draw({ time, width, height, scatter, reducedMotion, yaw, orbitTime, orbitYaw }) {
-      if (!count || !lastAtlas || disposed) return false;
-      const retreat = dismissedAt === null ? 0 : reducedMotion ? 1 : (time - dismissedAt) / RETURN_SECONDS;
-      if (retreat >= 1) {
-        count = 0;
-        return false;
-      }
-      const age = reducedMotion ? 2 : Math.max(0, time - launchedAt);
+    draw({ time, width, height, scatter, reducedMotion, yaw, orbitTime, orbitYaw, scale, center, cos, sin, tiltCos, tiltSin, reveal }) {
+      const visibleCount = scatter < .08 ? ornamentCount : count;
+      if (!visibleCount || !lastAtlas || disposed) return false;
       gl.useProgram(program);
       gl.bindVertexArray(vao);
       gl.activeTexture(gl.TEXTURE1);
@@ -359,17 +360,20 @@ export function createOrbitGifts(gl) {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.uniform2f(uniforms.uViewport, width, height);
-      gl.uniform3f(uniforms.uClock, age, orbitTime, orbitYaw);
-      gl.uniform3f(uniforms.uPose, yaw, Math.max(0, retreat), Number(!reducedMotion));
+      gl.uniform3f(uniforms.uClock, time, orbitTime, orbitYaw);
+      gl.uniform3f(uniforms.uPose, yaw, scatter, Number(!reducedMotion));
+      gl.uniform3f(uniforms.uTreeView, scale * 2 / width, scale * 2 / height, center);
+      gl.uniform4f(uniforms.uTreeAxes, cos, sin, tiltCos, tiltSin);
+      gl.uniform1f(uniforms.uReveal, reveal);
       gl.uniform1i(uniforms.uWake, 0);
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LEQUAL);
       gl.depthMask(true);
       gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, vertexCount, count);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, vertexCount, visibleCount);
 
       gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      if (!reducedMotion && retreat < .88 && (scatter > .08 || age < 1.1)) {
+      if (!reducedMotion && scatter > .10) {
         gl.uniform1i(uniforms.uWake, 1);
         gl.depthMask(false);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, WAKE_POINTS * 6, count);

@@ -54,7 +54,7 @@ function restoreScene() {
   landscape.setAnimatedAurora(Boolean(spectacle));
   setMode(scattered);
   resize();
-  if (scattered) launchGifts(giftSpot);
+  if (scattered && !spectacle) launchFallbackGifts(giftSpot);
   updateVisibility();
 }
 
@@ -78,7 +78,7 @@ canvas.addEventListener('webglcontextlost', (event) => {
   landscape.setAnimatedAurora(false);
   landscape.setFallback(true, scattered);
   gifts.resize();
-  if (scattered) launchGifts(giftSpot);
+  if (scattered) launchFallbackGifts(giftSpot);
 });
 canvas.addEventListener('webglcontextrestored', restoreScene);
 document.addEventListener('visibilitychange', updateVisibility);
@@ -95,16 +95,10 @@ window.addEventListener('pagehide', (event) => {
   sound.dispose()?.catch(() => {});
 });
 
-function launchGifts(spot) {
+function launchFallbackGifts(spot) {
   const x = surface.clientWidth * (spot?.x ?? 0.5);
   const y = surface.clientHeight * (spot?.y ?? 0.48);
-  if (spectacle) spectacle.launchGifts(x, y);
-  else gifts.launch(x, y);
-}
-
-function dismissGifts() {
-  spectacle?.dismissGifts();
-  gifts.dismiss();
+  gifts.launch(x, y);
 }
 
 function releaseGifts(x, y) {
@@ -113,9 +107,9 @@ function releaseGifts(x, y) {
   spectacle?.burst(x, y);
   if (scattered) {
     giftSpot = { x: x / surface.clientWidth, y: y / surface.clientHeight };
-    launchGifts(giftSpot);
+    if (!spectacle) launchFallbackGifts(giftSpot);
   } else {
-    dismissGifts();
+    gifts.dismiss();
   }
   sound.chime();
 }
@@ -176,7 +170,7 @@ surface.addEventListener('keydown', (event) => {
 
 replayButton.addEventListener('click', () => {
   setMode(false);
-  dismissGifts();
+  gifts.dismiss();
   spectacle?.replay();
   sound.chime();
 });
