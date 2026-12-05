@@ -2,7 +2,7 @@ export const lakeSurfaceSource = `
 // lake is measured in viewport heights, with y = 0 at the shoreline.
 // Rays meet a level plane at a distance inversely proportional to their drop.
 vec4 lakeSurface(vec2 lake, float time) {
-  float rayDrop = max(.065, lake.y + .090);
+  float rayDrop = max(.065, lake.y + .115);
   float distance = .23 / rayDrop;
   vec2 surface = vec2(lake.x * distance, distance);
 

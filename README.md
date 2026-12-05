@@ -22,7 +22,7 @@ npm ci
 npm run dev
 ```
 
-`npm test` 检查礼物动画和光标轨迹。`npm run build` 生成静态站点和可以直接双击的 `dist/冬夜星树.html`。正式版使用 Three.js 的 WebGL 渲染器。树与礼物在同一场景里绘制，湖面实时采样树和礼物的倒影。主树偏左，树影从同一个水面接触点向右侧延伸。手机尺寸约为 45°，宽屏为倒影留出更多横向空间。水波使用水面透视，远处密而细，近处宽而亮，并折动树影、极光和冰山的镜像。缺少 WebGL2 时，由 Canvas 2D 绘制树与星海，并保留礼物的出场动画。字体、渲染库与图形均包含在离线版里。
+`npm test` 检查礼物动画和光标轨迹。`npm run build` 生成静态站点和可以直接双击的 `dist/冬夜星树.html`。正式版使用 Three.js 的 WebGL 渲染器。树与礼物在同一场景里绘制，湖面实时采样树和礼物的倒影。湖岸抬高，主树和倒影共用焦距。倒影由镜像后的树、光带和挂饰直接绘制，从同一树脚以 45° 向右下延伸。水波使用水面透视，远处密而细，近处宽而亮，并折动树影、极光和冰山的镜像。缺少 WebGL2 时，由 Canvas 2D 绘制树与星海，并保留礼物的出场动画。字体、渲染库与图形均包含在离线版里。
 
 ## 设计参考
 
@@ -46,6 +46,8 @@ Create ONE polished wide 16:9 cinematic concept image for an original interactiv
 
 点亮动效参考萧安的星光圣诞树，开散与悬浮礼物参考大卫·戴的节日作品。[萧安的原片](https://www.douyin.com/video/7712406250767633690) · [大卫·戴的原片](https://www.douyin.com/video/7712012515467955675)
 
+
+桌面构图比较过平视直影、同机位侧倾、斜侧镜面和平岸斜影。正式版采用平岸斜影。它保留水平岸线，并从独立的 45° 视角绘制三维镜像。[机位实验](https://github.com/MyiZzz/winter-star-tree/tree/codex/mirror-angle-studies)
 
 ## 性能验证
 
