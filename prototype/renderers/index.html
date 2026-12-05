@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07121a">
+  <title>冬夜星树 · 渲染对比</title>
+  <link rel="stylesheet" href="./lab.css">
+</head>
+<body>
+  <header>
+    <div class="heading">
+      <strong>冬夜星树</strong>
+      <span>渲染对比</span>
+    </div>
+    <nav aria-label="渲染方式">
+      <a href="?variant=webgl2" data-variant="webgl2">WebGL 2</a>
+      <a href="?variant=three" data-variant="three">Three.js</a>
+      <a href="?variant=canvas2d" data-variant="canvas2d">Canvas 2D</a>
+      <a href="?variant=webgpu" data-variant="webgpu">WebGPU</a>
+    </nav>
+    <div class="actions">
+      <button id="toggle" type="button" aria-pressed="false" disabled>散成星海</button>
+      <button id="benchmark" type="button" disabled>测量帧率</button>
+    </div>
+  </header>
+  <main>
+    <div id="stage" role="button" tabindex="0" aria-label="散开星树或聚回星树" aria-describedby="hint" aria-pressed="false">
+      <canvas id="landscape" aria-hidden="true"></canvas>
+      <canvas id="target" aria-hidden="true"></canvas>
+      <h1 lang="en">Merry Christmas</h1>
+    </div>
+  </main>
+  <footer>
+    <span id="hint">点击画面或按空格切换星树与星海</span>
+    <output id="status" aria-live="polite">正在加载渲染器</output>
+  </footer>
+  <script type="module" src="./lab.js"></script>
+</body>
+</html>

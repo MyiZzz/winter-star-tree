@@ -1,0 +1,59 @@
+@font-face {
+  font-family: Pinyon;
+  src: url('../../src/assets/pinyon-christmas.woff2') format('woff2');
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+  --surface: #101e25;
+  --border: #30434d;
+  --gold: #f2d7a2;
+  --text: #e1ebe9;
+  --muted: #9bb0b5;
+  background: #07121a;
+  color: var(--text);
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; min-height: 100svh; display: flex; flex-direction: column; }
+header, footer { padding: 10px clamp(12px, 2.5vw, 34px); display: flex; align-items: center; gap: 14px; }
+header { justify-content: space-between; flex-wrap: wrap; border-bottom: 1px solid var(--border); }
+.heading { display: flex; align-items: baseline; gap: 9px; white-space: nowrap; }
+.heading strong { font-size: 16px; letter-spacing: .04em; color: var(--gold); }
+.heading span, footer { color: var(--muted); }
+nav, .actions { display: flex; gap: 4px; flex-wrap: wrap; }
+nav a, button {
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--muted);
+  background: transparent;
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+nav a[aria-current='page'], button { border-color: var(--border); background: var(--surface); color: var(--text); }
+nav a[aria-current='page'], button[aria-pressed='true'] { color: var(--gold); }
+button:disabled { opacity: .54; cursor: wait; }
+:is(nav a, button):not(:disabled):hover { color: var(--gold); }
+:is(nav a, button, #stage):focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+main { flex: 1; min-height: min(62svh, 400px); display: flex; }
+#stage { position: relative; width: 100%; overflow: hidden; isolation: isolate; cursor: pointer; touch-action: manipulation; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+h1 {
+  position: absolute; bottom: 4%; left: 50%; transform: translateX(-50%);
+  margin: 0; color: #fff0d2; white-space: nowrap; user-select: none;
+  font: 400 clamp(34px, min(9vw, 11svh), 110px)/1.08 Pinyon, 'Snell Roundhand', Georgia, serif;
+  text-shadow: 0 0 24px #f3b77475;
+}
+footer { justify-content: space-between; min-height: 42px; border-top: 1px solid var(--border); font-size: 12px; }
+output { text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 680px) {
+  header { gap: 8px; }
+  nav { order: 3; width: 100%; }
+  nav a, button { padding-inline: 8px; }
+  footer { align-items: flex-start; }
+}

@@ -7,9 +7,11 @@
     "dev": "vite",
     "build": "vite build --base=./ && node scripts/offline.mjs",
     "preview": "vite preview",
-    "test": "node --test"
+    "test": "node --test",
+    "lab": "vite --host 127.0.0.1 --port 4211 --strictPort --open /prototype/renderers/"
   },
   "devDependencies": {
+    "three": "^0.187.0",
     "vite": "8.4.1"
   }
 }
