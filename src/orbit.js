@@ -12,12 +12,12 @@ vec3 starOrbit(vec2 seed, float lane, float clock, float yaw) {
   return vec3(position * perspective + vec2(0.0, .061), depth);
 }
 
-vec4 winterTree(vec3 position, vec2 turn, vec2 tilt, vec3 view) {
+vec4 winterTree(vec3 position, vec2 turn, vec2 tilt, vec3 view, float treeX) {
   float x = position.x * turn.x + position.z * turn.y;
   float z = position.z * turn.x - position.x * turn.y;
   float y = position.y * tilt.x - z * tilt.y;
   float perspective = 11.0 / (11.0 - z * .39);
-  return vec4(vec2(x, y) * view.xy * perspective + vec2(0.0, view.z),
+  return vec4(vec2(x, y) * view.xy * perspective + vec2(treeX * 2.0 - 1.0, view.z),
     perspective, clamp(z / 2.70, -.94, .94));
 }
 

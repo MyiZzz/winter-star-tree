@@ -21,6 +21,7 @@ const BURST_SECONDS = 0.36;
 const REPLAY_SECONDS = 4.8;
 const TREE_TOP = 3.06;
 const TREE_WATERLINE = -2.68;
+const RESTING_PITCH = 0.128;
 
 function mixColor(start, end, amount) {
   return start.map((channel, index) => channel + (end[index] - channel) * amount);
@@ -109,16 +110,14 @@ function particleData(compact) {
       color, 3.8 + 5.5 * light ** 2, 0.62 + 0.38 * light, 2);
   }
 
-  for (let index = 0; index < 1500; index++) {
-    const dust = index >= 1200;
-    const ring = [1.99, 2.60, 3.14][index % 3];
-    const angle = (dust ? random() : (Math.floor(index / 3) + random() * 0.32) / 400) * TAU;
-    const radius = dust ? Math.sqrt(random()) * 3.55 : ring + (random() - 0.5) * 0.018;
+  for (let index = 0; index < 480; index++) {
+    const angle = random() * TAU;
+    const radius = Math.sqrt(random()) * 1.92;
     const light = random();
-    push([Math.cos(angle) * radius, -2.71 + (random() - 0.5) * (dust ? 0.085 : 0.024),
+    push([Math.cos(angle) * radius, TREE_WATERLINE + (random() - 0.5) * 0.058,
       Math.sin(angle) * radius],
-      mixColor(JADE, CHAMPAGNE, 0.29 + light * 0.68), 1.9 + 1.7 * light ** 3,
-      (dust ? 0.14 : 0.31) + 0.41 * light, 3);
+      mixColor(JADE, CHAMPAGNE, 0.18 + light * 0.62), 1.35 + 1.5 * light ** 4,
+      (0.08 + 0.27 * light) * (1 - 0.62 * radius / 1.92), 3);
   }
 
   for (let index = 0; index < (compact ? 215 : 380); index++) {
@@ -147,6 +146,7 @@ function ribbonData() {
 
 const PROJECTION = `
   uniform vec4 uView; // scale X/Y in clip units, vertical offset, device pixel ratio
+  uniform float uTreeX; // normalized horizontal anchor
   uniform vec2 uTurn;
   uniform vec2 uTilt;
   uniform vec2 uViewport;
@@ -160,7 +160,7 @@ const PROJECTION = `
 
   ${orbitSource}
   vec4 projectTree(vec3 position) {
-    return winterTree(position, uTurn, uTilt, uView.xyz);
+    return winterTree(position, uTurn, uTilt, uView.xyz, uTreeX);
   }
 
   ${pointerFieldSource}
@@ -168,7 +168,7 @@ const PROJECTION = `
 
 const STAR_PROJECTION = `
   uniform float uReflecting;
-  uniform vec2 uStarProjection;
+  uniform vec3 uStarProjection; // width scale, depth scale, lateral slope
 
   float reflectedStarStretch() {
     return clamp(.72 * uStarProjection.x / uStarProjection.y, 1.10, 1.60);
@@ -282,7 +282,7 @@ void main() {
   vec2 p = gl_PointCoord * vec2(2.0, -2.0) + vec2(-1.0, 1.0);
   if (vKind == 5 && uReflecting > .5) {
     // Offset the star's local shear while leaving its center on the lake's diagonal.
-    float shear = min(.38, .55 * uStarProjection.y / uStarProjection.x);
+    float shear = min(.68, .64 * uStarProjection.z * uStarProjection.y / uStarProjection.x);
     p.x = (p.x + shear * p.y) * reflectedStarStretch();
   }
   float radius = length(p);
@@ -374,11 +374,12 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
   const uniforms = {
     ...pointer.uniforms,
     uView: { value: new Vector4() }, uTurn: { value: new Vector2() },
+    uTreeX: { value: .445 },
     uTilt: { value: new Vector2() }, uViewport: { value: new Vector2() },
     uBurst: { value: new Vector3() }, uTime: { value: 0 },
     uOrbitClock: { value: 0 }, uOrbitYaw: { value: 0 }, uScatter: { value: 0 },
     uMotion: { value: 1 }, uScale: { value: 1 }, uReveal: { value: 1 },
-    uReflecting: { value: 0 }, uStarProjection: { value: new Vector2(1, 1) },
+    uReflecting: { value: 0 }, uStarProjection: { value: new Vector3(1, 1, 1) },
     uMaxPoint: { value: gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1] },
   };
   const material = (vertexShader, fragmentShader) => new RawShaderMaterial({
@@ -411,7 +412,8 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
   let height = 1;
   let scale = 1;
   let dpr = 1;
-  let center = 0;
+  let foot = .664;
+  let treeX = .445;
   let elapsed = 0;
   let lastFrame = 0;
   let frame = 0;
@@ -426,7 +428,7 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
   let giftWarmup = 0;
   let yaw = 0.43;
   let targetYaw = yaw;
-  let pitch = 0.128;
+  let pitch = RESTING_PITCH;
   let targetPitch = pitch;
   let replayAge = REPLAY_SECONDS;
   let burstX = 0;
@@ -441,11 +443,15 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
     const sin = Math.sin(angle);
     const tiltCos = Math.cos(pitch);
     const tiltSin = Math.sin(pitch);
+    // Pitch around the tree's contact with the lake instead of around its center.
+    const treeScale = tiltCos * scale / height;
+    const center = 1 - 2 * (foot + TREE_WATERLINE * treeScale);
     const progress = replayAge / REPLAY_SECONDS;
     const reveal = progress * progress * (3 - 2 * progress);
     const orbitTime = Math.max(0, elapsed - orbitEpoch);
     const orbitYaw = yaw - orbitStartYaw;
     uniforms.uView.value.set(scale * 2 / width, scale * 2 / height, center, dpr);
+    uniforms.uTreeX.value = treeX;
     uniforms.uTurn.value.set(cos, sin);
     uniforms.uTilt.value.set(tiltCos, tiltSin);
     uniforms.uViewport.value.set(width, height);
@@ -459,20 +465,18 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
     uniforms.uScale.value = Math.max(.55, Math.min(1.25, scale / 98));
     orbitGifts.update({
       time: elapsed, width, height, scatter, reducedMotion, yaw,
-      orbitTime, orbitYaw, scale, center, cos, sin, tiltCos, tiltSin, reveal,
+      orbitTime, orbitYaw, scale, center, treeX, cos, sin, tiltCos, tiltSin, reveal,
     });
 
-    const treeScale = tiltCos * scale / height;
-    const foot = .5 - center * .5 - TREE_WATERLINE * treeScale;
     const treeSpan = (TREE_TOP - TREE_WATERLINE) * treeScale;
-    const sampled = environment.update(elapsed, foot, treeSpan, scatter, camera);
+    const sampled = environment.update(elapsed, foot, treeSpan, scatter, camera, treeX);
     if (sampled || !canAnimate()) {
       camera.layers.disable(0);
       const reflection = environment.reflection;
-      const { widthScale, depthScale } = environment.reflectionTransform;
+      const { widthScale, depthScale, slope } = environment.reflectionTransform;
       uniforms.uView.value.w = reflection.width / width;
       uniforms.uReflecting.value = 1;
-      uniforms.uStarProjection.value.set(widthScale, depthScale);
+      uniforms.uStarProjection.value.set(widthScale, depthScale, slope);
       renderer.setRenderTarget(reflection);
       renderer.render(scene, camera);
       renderer.setRenderTarget(null);
@@ -522,9 +526,13 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
     renderer.setPixelRatio(dpr);
     renderer.setSize(width, height, false);
     environment.resize(width, height);
-    const narrow = width / height < .77;
-    scale = Math.min(height * (narrow ? .109 : .101), width * (narrow ? .177 : .165));
-    center = narrow ? .104 : .133;
+    const aspect = width / height;
+    const portrait = Math.min(1, Math.max(0, (.83 - aspect) / .17));
+    scale = Math.min(height * (.101 + .008 * portrait), width * (.165 + .012 * portrait));
+    const restingCenter = .133 - .029 * portrait;
+    const restingScale = Math.cos(RESTING_PITCH) * scale / height;
+    foot = Math.max(.664, (1 - restingCenter) * .5 - TREE_WATERLINE * restingScale);
+    treeX = .445 - .005 * Math.min(1, Math.max(0, (aspect - .77) / .80));
     if (giftLayoutReady) stageGifts();
     draw();
   }

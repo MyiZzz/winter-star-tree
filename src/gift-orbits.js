@@ -25,6 +25,7 @@ uniform vec3 uClock; // scene time, orbit time, orbit yaw
 uniform vec3 uPose; // camera yaw, scatter, motion
 uniform vec3 uTreeView;
 uniform vec4 uTreeAxes;
+uniform float uTreeX;
 uniform float uReveal;
 uniform int uWake;
 uniform highp sampler2D uEdges;
@@ -79,7 +80,7 @@ void main() {
   float layer = aStyle.w;
   float reveal = 1.0 - smoothstep(-.12, .18, aBranch.y - (uReveal * 5.67 - 2.47));
   float presence = mix(aBranch.w * reveal, 1.0, smoothstep(.10, .61, amount));
-  vec4 tree = winterTree(aBranch.xyz, uTreeAxes.xy, uTreeAxes.zw, uTreeView);
+  vec4 tree = winterTree(aBranch.xyz, uTreeAxes.xy, uTreeAxes.zw, uTreeView, uTreeX);
   vOpacity = .0;
   vUV = corner + .5;
   vFace = 1.0;
@@ -304,6 +305,7 @@ export function createOrbitGifts() {
     uPose: { value: new THREE.Vector3() },
     uTreeView: { value: new THREE.Vector3() },
     uTreeAxes: { value: new THREE.Vector4() },
+    uTreeX: { value: 0.5 },
     uReveal: { value: 1 },
     uAtlas: { value: null },
     uEdges: { value: null },
@@ -382,7 +384,7 @@ export function createOrbitGifts() {
         buffer.needsUpdate = true;
       }
     },
-    update({ time, width, height, scatter, reducedMotion, yaw, orbitTime, orbitYaw, scale, center, cos, sin, tiltCos, tiltSin, reveal }) {
+    update({ time, width, height, scatter, reducedMotion, yaw, orbitTime, orbitYaw, scale, center, treeX, cos, sin, tiltCos, tiltSin, reveal }) {
       const visibleCount = scatter < .08 ? ornamentCount : count;
       group.visible = Boolean(visibleCount && atlasImage && !disposed);
       if (!group.visible) return;
@@ -391,6 +393,7 @@ export function createOrbitGifts() {
       uniforms.uPose.value.set(yaw, scatter, Number(!reducedMotion));
       uniforms.uTreeView.value.set(scale * 2 / width, scale * 2 / height, center);
       uniforms.uTreeAxes.value.set(cos, sin, tiltCos, tiltSin);
+      uniforms.uTreeX.value = treeX;
       uniforms.uReveal.value = reveal;
       solid.geometry.instanceCount = visibleCount;
       wakes.visible = !reducedMotion && scatter > .10;
