@@ -1,4 +1,4 @@
-import { createGifts } from './gifts.js';
+import { createGiftAtlas, createGifts } from './gifts.js';
 import { createLandscape } from './landscape.js';
 import { createSound } from './sound.js';
 import { createSpectacle } from './spectacle.js';
@@ -12,11 +12,14 @@ const replayButton = byId('replay');
 const soundButton = byId('sound');
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const sound = createSound();
-const gifts = createGifts(byId('gifts'), { reducedMotion: motion.matches });
+const atlas = createGiftAtlas();
+const giftCanvas = byId('gifts');
+const gifts = createGifts(giftCanvas, { reducedMotion: motion.matches, atlas });
 const landscape = createLandscape(byId('landscape'));
 let spectacle;
 let scattered = false;
 let gesture;
+let giftSpot;
 let audioRequest = 0;
 let audioEnabled = false;
 
@@ -37,7 +40,7 @@ function setMode(next) {
 function restoreScene() {
   canvas.hidden = false;
   try {
-    spectacle = createSpectacle(canvas, { reducedMotion: motion.matches });
+    spectacle = createSpectacle(canvas, { reducedMotion: motion.matches, atlas });
     replayButton.hidden = false;
     stage.dataset.renderer = 'webgl';
   } catch (error) {
@@ -46,8 +49,12 @@ function restoreScene() {
     replayButton.hidden = true;
     stage.dataset.renderer = 'canvas';
   }
+  giftCanvas.hidden = Boolean(spectacle);
+  if (spectacle) gifts.dismiss();
+  landscape.setAnimatedAurora(Boolean(spectacle));
   setMode(scattered);
   resize();
+  if (scattered) launchGifts(giftSpot);
   updateVisibility();
 }
 
@@ -67,7 +74,11 @@ canvas.addEventListener('webglcontextlost', (event) => {
   canvas.hidden = true;
   replayButton.hidden = true;
   stage.dataset.renderer = 'canvas';
+  giftCanvas.hidden = false;
+  landscape.setAnimatedAurora(false);
   landscape.setFallback(true, scattered);
+  gifts.resize();
+  if (scattered) launchGifts(giftSpot);
 });
 canvas.addEventListener('webglcontextrestored', restoreScene);
 document.addEventListener('visibilitychange', updateVisibility);
@@ -84,12 +95,28 @@ window.addEventListener('pagehide', (event) => {
   sound.dispose()?.catch(() => {});
 });
 
+function launchGifts(spot) {
+  const x = surface.clientWidth * (spot?.x ?? 0.5);
+  const y = surface.clientHeight * (spot?.y ?? 0.48);
+  if (spectacle) spectacle.launchGifts(x, y);
+  else gifts.launch(x, y);
+}
+
+function dismissGifts() {
+  spectacle?.dismissGifts();
+  gifts.dismiss();
+}
+
 function releaseGifts(x, y) {
   updateMotion();
   setMode(!scattered);
   spectacle?.burst(x, y);
-  if (scattered) gifts.launch(x, y);
-  else gifts.dismiss();
+  if (scattered) {
+    giftSpot = { x: x / surface.clientWidth, y: y / surface.clientHeight };
+    launchGifts(giftSpot);
+  } else {
+    dismissGifts();
+  }
   sound.chime();
 }
 
@@ -149,8 +176,8 @@ surface.addEventListener('keydown', (event) => {
 
 replayButton.addEventListener('click', () => {
   setMode(false);
+  dismissGifts();
   spectacle?.replay();
-  gifts.dismiss();
   sound.chime();
 });
 

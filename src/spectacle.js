@@ -1,3 +1,9 @@
+import { createAurora } from './aurora.js';
+import { createOrbitGifts } from './gift-orbits.js';
+import { placeGifts } from './gifts.js';
+import { orbitSource } from './orbit.js';
+import { createProgram } from './gl-program.js';
+
 const TAU = 2 * Math.PI;
 const GOLD = [1, 0.65, 0.28];
 const CHAMPAGNE = [1, 0.94, 0.73];
@@ -35,7 +41,10 @@ function particleData(compact) {
   const needleCount = compact ? 13200 : 22400;
   const particles = [];
   const push = (position, color, size, alpha, kind) => {
-    const radius = 0.08 + Math.sqrt(random()) * 0.91;
+    const radial = random();
+    const band = (radial - 0.74) / 0.26 * 3;
+    const radius = radial < 0.74 ? 0.08 + Math.sqrt(radial / 0.74) * 0.90
+      : [0.42, 0.66, 0.88][Math.floor(band)] + (band % 1 - 0.5) * 0.058;
     const phase = random();
     const arm = Math.floor(random() * 3);
     const angle = random() < 0.42
@@ -134,6 +143,8 @@ const PROJECTION = `
   uniform vec2 uTilt;
   uniform vec2 uViewport;
   uniform float uTime;
+  uniform float uOrbitClock;
+  uniform float uOrbitYaw;
   uniform float uScatter;
   uniform float uMotion;
   uniform vec3 uPointer; // CSS-local X/Y, influence
@@ -184,6 +195,7 @@ layout(location=3) in vec3 aColor;
 uniform float uScale;
 uniform float uMaxPoint;
 ${PROJECTION}
+${orbitSource}
 out vec3 vColor;
 out float vAlpha;
 out float vFlare;
@@ -207,14 +219,15 @@ void main() {
   float size = aStyle.x * uScale * mix(view.z, 1.0, amount);
   float shimmer = .77 + .23 * wave;
   float alpha = aStyle.y * (.79 + .21 * shimmer);
+  float orbitDepth = 0.0;
 
   if (kind < 3.0) {
     if (amount > .0) {
-      float spin = uTime * (.034 + phase * .025);
-      vec2 orbit = mat2(cos(spin), -sin(spin), sin(spin), cos(spin)) * aOrbit.xy;
-      vec2 space = orbit * vec2(.97, .82) + vec2(0.0, orbit.x * .09);
-      space += vec2(sin(phase * 6.2831), 0.8) * sin(amount * 3.14159) * .12;
-      view.xy = mix(view.xy, space, amount);
+      vec3 orbit = starOrbit(aOrbit.xy, phase * 2.0 - 1.0, uOrbitClock, uOrbitYaw);
+      vec2 ribbonCurl = vec2(sin(phase * 6.2831), 0.8) * sin(amount * 3.14159) * .12;
+      view.xy = mix(view.xy, orbit.xy + ribbonCurl, amount);
+      orbitDepth = orbit.z * amount;
+      alpha *= 1.0 + orbitDepth * .20;
     }
     alpha *= 1.0 - smoothstep(-.16, .13, aPosition.y - (uReveal * 5.67 - 2.47));
     if (kind == 1.0) {
@@ -228,6 +241,7 @@ void main() {
   } else if (kind == 4.0) {
     view.xy = vec2(aPosition.x + .042 * sin(uTime * .38 + phase * 7.0),
       mod(aPosition.y + 1.0 - uTime * (.074 + phase * .085), 2.0) - 1.0);
+    orbitDepth = .52 + phase * .36;
   } else {
     view.xy = mix(view.xy, vec2(-.06, .08), amount);
     size = mix(uScale * (60.0 + uReveal * 26.0), uScale * 26.0, amount);
@@ -237,7 +251,7 @@ void main() {
 
   float energy;
   view.xy = interact(view.xy, phase, influence, energy);
-  gl_Position = vec4(view.xy, 0.0, 1.0);
+  gl_Position = vec4(view.xy, -.44 * orbitDepth, 1.0);
   gl_PointSize = clamp(size * (1.0 + energy * .32) * uView.w, 1.0, uMaxPoint);
   vColor = mix(aColor, vec3(1.0, .97, .81), energy * .57);
   vAlpha = min(1.0, alpha * (1.0 + energy * 1.06));
@@ -319,31 +333,6 @@ void main() {
 }
 `;
 
-function createProgram(gl, vertexSource, fragmentSource) {
-  const program = gl.createProgram();
-  const shaders = [];
-  try {
-    for (const [type, source] of [[gl.VERTEX_SHADER, vertexSource], [gl.FRAGMENT_SHADER, fragmentSource]]) {
-      const shader = gl.createShader(type);
-      shaders.push(shader);
-      gl.shaderSource(shader, source);
-      gl.compileShader(shader);
-      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-        throw new Error(gl.getShaderInfoLog(shader));
-      }
-      gl.attachShader(program, shader);
-    }
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
-    return program;
-  } catch (error) {
-    gl.deleteProgram(program);
-    throw error;
-  } finally {
-    for (const shader of shaders) gl.deleteShader(shader);
-  }
-}
-
 function createDraw(gl, program, data, attributeSizes, mode) {
   const vao = gl.createVertexArray();
   const buffer = gl.createBuffer();
@@ -361,18 +350,18 @@ function createDraw(gl, program, data, attributeSizes, mode) {
 
   const uniforms = {};
   for (const name of ['uView', 'uTurn', 'uTilt', 'uViewport', 'uTime', 'uScatter', 'uMotion',
-    'uPointer', 'uBurst', 'uScale', 'uMaxPoint', 'uReveal']) {
+    'uPointer', 'uBurst', 'uScale', 'uMaxPoint', 'uReveal', 'uOrbitClock', 'uOrbitYaw']) {
     uniforms[name] = gl.getUniformLocation(program, name);
   }
 
   return { program, vao, buffer, uniforms, mode, count: data.byteLength / stride };
 }
 
-export function createSpectacle(canvas, { reducedMotion = false } = {}) {
+export function createSpectacle(canvas, { reducedMotion = false, atlas } = {}) {
   const gl = canvas.getContext('webgl2', {
     alpha: true,
     antialias: false,
-    depth: false,
+    depth: true,
     stencil: false,
     powerPreference: 'default',
     premultipliedAlpha: true,
@@ -382,16 +371,23 @@ export function createSpectacle(canvas, { reducedMotion = false } = {}) {
   const compact = canvas.getBoundingClientRect().width < 704 || window.matchMedia('(pointer: coarse)').matches;
   const points = createProgram(gl, POINT_VERTEX, POINT_FRAGMENT);
   let ribbonProgram;
+  let aurora;
+  let orbitGifts;
   try {
     ribbonProgram = createProgram(gl, RIBBON_VERTEX, RIBBON_FRAGMENT);
+    aurora = createAurora(gl);
+    orbitGifts = createOrbitGifts(gl);
   } catch (error) {
     gl.deleteProgram(points);
+    if (ribbonProgram) gl.deleteProgram(ribbonProgram);
+    aurora?.dispose();
     throw error;
   }
   const sprites = createDraw(gl, points, particleData(compact), [3, 3, 3, 3], gl.POINTS);
   const ribbon = createDraw(gl, ribbonProgram, ribbonData(), [3, 3, 2], gl.TRIANGLE_STRIP);
   const maxPoint = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1];
   gl.clearColor(0, 0, 0, 0);
+  gl.depthFunc(gl.LEQUAL);
   gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   gl.enable(gl.BLEND);
   gl.useProgram(sprites.program);
@@ -410,6 +406,9 @@ export function createSpectacle(canvas, { reducedMotion = false } = {}) {
   let contextLost = false;
   let scatter = 0;
   let targetScatter = 0;
+  let orbitEpoch = 0;
+  let orbitStartYaw = 0.43;
+  let giftOrigin;
   let yaw = 0.43;
   let targetYaw = yaw;
   let pitch = 0.128;
@@ -427,7 +426,10 @@ export function createSpectacle(canvas, { reducedMotion = false } = {}) {
 
   function draw() {
     if (disposed || contextLost) return;
-    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    aurora.draw({
+      time: elapsed, width, height, pixelWidth: canvas.width, pixelHeight: canvas.height, reducedMotion,
+    });
     const angle = yaw + elapsed * .11;
     const cos = Math.cos(angle);
     const sin = Math.sin(angle);
@@ -436,7 +438,19 @@ export function createSpectacle(canvas, { reducedMotion = false } = {}) {
     const progress = replayAge / REPLAY_SECONDS;
     const reveal = progress * progress * (3 - 2 * progress);
     render(ribbon, cos, sin, tiltCos, tiltSin, reveal);
+    const giftsVisible = orbitGifts.draw({
+      time: elapsed, width, height, scatter, reducedMotion, yaw,
+      orbitTime: Math.max(0, elapsed - orbitEpoch), orbitYaw: yaw - orbitStartYaw,
+    });
+    if (giftsVisible) {
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthMask(false);
+    }
     render(sprites, cos, sin, tiltCos, tiltSin, reveal);
+    if (giftsVisible) {
+      gl.depthMask(true);
+      gl.disable(gl.DEPTH_TEST);
+    }
   }
 
   function render(drawCall, cos, sin, tiltCos, tiltSin, reveal) {
@@ -448,6 +462,8 @@ export function createSpectacle(canvas, { reducedMotion = false } = {}) {
     gl.uniform2f(u.uTilt, tiltCos, tiltSin);
     gl.uniform2f(u.uViewport, width, height);
     gl.uniform1f(u.uTime, elapsed);
+    gl.uniform1f(u.uOrbitClock, Math.max(0, elapsed - orbitEpoch));
+    gl.uniform1f(u.uOrbitYaw, yaw - orbitStartYaw);
     gl.uniform1f(u.uScatter, scatter);
     gl.uniform1f(u.uMotion, Number(!reducedMotion));
     gl.uniform3f(u.uPointer, pointerX, pointerY, pointerPower);
@@ -505,6 +521,12 @@ export function createSpectacle(canvas, { reducedMotion = false } = {}) {
     const narrow = width / height < .77;
     scale = Math.min(height * .109, width * (narrow ? .177 : .165));
     center = narrow ? .081 : .027;
+    if (giftOrigin) {
+      orbitGifts.resize({
+        width, height, x: giftOrigin.x * width, y: giftOrigin.y * height,
+        items: placeGifts(width, height, giftOrigin),
+      });
+    }
     draw();
   }
 
@@ -537,12 +559,31 @@ export function createSpectacle(canvas, { reducedMotion = false } = {}) {
       draw();
     },
     setScatter(value) {
+      if (value && !targetScatter) {
+        orbitEpoch = elapsed;
+        orbitStartYaw = yaw;
+      }
       targetScatter = Number(Boolean(value));
       replayAge = REPLAY_SECONDS;
       if (!canAnimate()) {
         scatter = targetScatter;
         draw();
       }
+    },
+    launchGifts(x, y) {
+      giftOrigin = {
+        x: Math.max(0, Math.min(1, x / width)), y: Math.max(0, Math.min(1, y / height)),
+        side: x < width / 2 ? -1 : 1,
+      };
+      orbitGifts.launch({
+        width, height, x, y, time: elapsed, atlas: atlas.get(), items: placeGifts(width, height, giftOrigin),
+      });
+      if (!canAnimate()) draw();
+    },
+    dismissGifts() {
+      giftOrigin = undefined;
+      orbitGifts.dismiss(elapsed);
+      if (!canAnimate()) draw();
     },
     replay() {
       targetScatter = 0;
@@ -591,6 +632,8 @@ export function createSpectacle(canvas, { reducedMotion = false } = {}) {
       updateAnimation();
       clearTimeout(clearBurst);
       canvas.removeEventListener('webglcontextlost', stopOnContextLoss);
+      aurora.dispose();
+      orbitGifts.dispose();
       for (const drawCall of [ribbon, sprites]) {
         gl.deleteBuffer(drawCall.buffer);
         gl.deleteVertexArray(drawCall.vao);

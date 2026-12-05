@@ -151,6 +151,7 @@ export function createLandscape(canvas) {
   let ratio = 0;
   let fallback = false;
   let scattered = false;
+  let animatedAurora = false;
 
   function paint() {
     if (!ctx || !width || !height) return;
@@ -174,7 +175,7 @@ export function createLandscape(canvas) {
       ctx.fillStyle = `rgba(187, 219, 232, ${0.12 + random() ** 2 * 0.51})`;
       ctx.fillRect(x, y, size, size);
     }
-    paintAurora(ctx, width, height);
+    if (!animatedAurora) paintAurora(ctx, width, height);
     haze(ctx, width * 0.49, shore * 0.91, width * 0.49, height * 0.19, '#517c8a52');
     paintRidge(ctx, width, height, shore, 12, 0.151, '#162933', '#546b7c');
     paintRidge(ctx, width, height, shore + height * 0.009, 125, 0.092, '#11232e', '#395669');
@@ -218,6 +219,11 @@ export function createLandscape(canvas) {
 
   return {
     resize,
+    setAnimatedAurora(next) {
+      if (animatedAurora === next) return;
+      animatedAurora = next;
+      paint();
+    },
     setFallback(needed, nextScattered) {
       if (fallback === needed && (!needed || scattered === nextScattered)) return;
       fallback = needed;

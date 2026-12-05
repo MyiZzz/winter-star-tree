@@ -46,7 +46,7 @@ function fillTile(ctx, index) {
   ctx.restore();
 }
 
-function placeGifts(width, height, origin) {
+export function placeGifts(width, height, origin) {
   const compact = width < 700 || height < 525;
   const small = width < 350 || height < 415;
   const scale = clamp(Math.min(width * 0.184, height * 0.142), 27, compact ? 70 : 109);
@@ -144,12 +144,48 @@ function trailStamp() {
   return image;
 }
 
-export function createGifts(canvas, { reducedMotion = false } = {}) {
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return { resize() {}, launch() {}, dismiss() {}, setPaused() {}, setReducedMotion() {}, dispose() {} };
-  let atlas;
+export function createGiftAtlas() {
+  let canvas;
   let prepared = 0;
   let warmup = 0;
+
+  function prepare(remaining) {
+    if (!canvas) {
+      canvas = document.createElement('canvas');
+      canvas.width = atlasColumns * tileSize;
+      canvas.height = Math.ceil(painters.length / atlasColumns) * tileSize;
+    }
+    const brush = canvas.getContext('2d');
+    while (prepared < painters.length && remaining() > 2) fillTile(brush, prepared++);
+  }
+
+  function warm(deadline) {
+    warmup = 0;
+    prepare(() => deadline.didTimeout ? Infinity : deadline.timeRemaining());
+    if (prepared < painters.length) warmup = window.requestIdleCallback(warm, { timeout: 450 });
+  }
+
+  function stopWarmup() {
+    if (!warmup) return;
+    window.cancelIdleCallback(warmup);
+    warmup = 0;
+  }
+
+  if (window.requestIdleCallback) warmup = window.requestIdleCallback(warm, { timeout: 450 });
+  return {
+    get() {
+      stopWarmup();
+      if (prepared < painters.length) prepare(() => Infinity);
+      return canvas;
+    },
+    dispose: stopWarmup,
+  };
+}
+
+export function createGifts(canvas, { reducedMotion = false, atlas = createGiftAtlas() } = {}) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return { resize() {}, launch() {}, dismiss() {}, setPaused() {}, setReducedMotion() {}, dispose: atlas.dispose };
+  let tiles;
   let trail;
   let gifts = [];
   let width = 0;
@@ -164,25 +200,6 @@ export function createGifts(canvas, { reducedMotion = false } = {}) {
   let age = 0;
   let retreat = 0;
   let closing = false;
-
-  function prepareAtlas(remaining = () => Infinity) {
-    if (!atlas) {
-      atlas = document.createElement('canvas');
-      atlas.width = atlasColumns * tileSize;
-      atlas.height = Math.ceil(painters.length / atlasColumns) * tileSize;
-    }
-    const brush = atlas.getContext('2d');
-    while (prepared < painters.length && remaining() > 2) fillTile(brush, prepared++);
-  }
-
-  function warmAtlas(deadline) {
-    warmup = 0;
-    if (disposed || prepared >= painters.length) return;
-    prepareAtlas(() => deadline.didTimeout ? Infinity : deadline.timeRemaining());
-    if (prepared < painters.length) warmup = window.requestIdleCallback(warmAtlas, { timeout: 450 });
-  }
-
-  if (window.requestIdleCallback) warmup = window.requestIdleCallback(warmAtlas, { timeout: 450 });
 
   function draw() {
     if (paintedBounds) ctx.clearRect(...paintedBounds);
@@ -217,7 +234,7 @@ export function createGifts(canvas, { reducedMotion = false } = {}) {
       const size = gift.size * (0.53 + 0.47 * Math.min(1, arrival * 2.5)) * (1 - fade * 0.44);
       const tx = (gift.type % atlasColumns) * tileSize;
       const ty = Math.floor(gift.type / atlasColumns) * tileSize;
-      ctx.drawImage(atlas, tx, ty, tileSize, tileSize, -size / 2, -size / 2, size, size);
+      ctx.drawImage(tiles, tx, ty, tileSize, tileSize, -size / 2, -size / 2, size, size);
       ctx.restore();
       left = Math.min(left, Math.floor(x - pad));
       top = Math.min(top, Math.floor(y - pad));
@@ -267,11 +284,7 @@ export function createGifts(canvas, { reducedMotion = false } = {}) {
 
   function launch(x, y) {
     if (disposed || !width || !height || !Number.isFinite(x + y)) return;
-    if (warmup) {
-      window.cancelIdleCallback(warmup);
-      warmup = 0;
-    }
-    prepareAtlas();
+    tiles ??= atlas.get();
     if (!reducedMotion) trail ??= trailStamp();
     origin = { x: clamp(x / width, 0, 1), y: clamp(y / height, 0, 1), side: x < width / 2 ? -1 : 1 };
     gifts = placeGifts(width, height, origin);
@@ -323,7 +336,7 @@ export function createGifts(canvas, { reducedMotion = false } = {}) {
 
   function dispose() {
     disposed = true;
-    if (warmup) window.cancelIdleCallback(warmup);
+    atlas.dispose();
     setPaused(true);
     gifts = [];
     draw();
