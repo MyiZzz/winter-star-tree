@@ -26,6 +26,7 @@ const MIN_PITCH = .23;
 const TREE_HEIGHT = TREE_TOP - TREE_WATERLINE;
 const LONGEST_MIRROR = TREE_HEIGHT * Math.cos(MIN_PITCH) * EYE_DISTANCE /
   (EYE_DISTANCE + TREE_HEIGHT * Math.sin(MIN_PITCH));
+const LONGEST_TREE = TREE_HEIGHT / Math.sqrt(1 - (TREE_HEIGHT / EYE_DISTANCE) ** 2);
 
 function mixColor(start, end, amount) {
   return start.map((channel, index) => channel + (end[index] - channel) * amount);
@@ -153,6 +154,7 @@ const PROJECTION = `
   uniform float uMirrored;
   uniform vec2 uTurn;
   uniform vec2 uTilt;
+  uniform vec2 uCameraRoll;
   uniform vec2 uViewport;
   uniform float uTime;
   uniform float uOrbitClock;
@@ -169,7 +171,7 @@ const PROJECTION = `
   }
 
   vec4 projectWorld(vec3 point, float mirrored) {
-    return projectLakeTree(point, vec2(1.0, 0.0), uTilt, uView, uTreeX, mirrored);
+    return projectLakeTree(point, vec2(1.0, 0.0), uTilt, uView, uTreeX, mirrored, uCameraRoll);
   }
 
   ${pointerFieldSource}
@@ -177,7 +179,7 @@ const PROJECTION = `
   vec4 projectResponsive(vec3 point, float phase, float strength, out float energy) {
     vec4 view = projectWorld(point, 0.0);
     vec2 moved = interact(view.xy, phase, strength * uMotion, energy);
-    vec2 offset = (moved - view.xy) / (uView.xy * view.z);
+    vec2 offset = unrollLakeCamera((moved - view.xy) / (uView.xy * view.z), uCameraRoll);
     // Transfer the pointer movement into world space so the reflection moves with it.
     point += vec3(offset.x, offset.y * uTilt.x, -offset.y * uTilt.y);
     point.y = max(point.y, lakeWaterY);
@@ -217,7 +219,7 @@ void main() {
   if (kind < 3.0 && amount > 0.0) {
     vec3 orbit = starOrbit(aOrbit.xy, phase * 2.0 - 1.0, uOrbitClock, uOrbitYaw);
     orbit.xy += vec2(sin(phase * 6.2831), .8) * sin(amount * 3.14159) * .12;
-    world = mix(world, lakeOrbitPosition(orbit, uTilt, uView, uTreeX), amount);
+    world = mix(world, lakeOrbitPosition(orbit, uTilt, uView, uTreeX, uCameraRoll), amount);
   }
   if (kind < 3.0 && world.y < lakeWaterY) {
     gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
@@ -238,8 +240,10 @@ void main() {
     }
     size *= mix(1.0, phase * .43 + .68, amount);
   } else {
-    view.xy = vec2(position.x + .042 * sin(uTime * .38 + phase * 7.0),
-      mod(position.y + 1.0 - uTime * (.074 + phase * .085), 2.0) - 1.0);
+    vec2 aspect = vec2(uViewport.x / uViewport.y, 1.0);
+    vec2 drift = vec2(.042 * sin(uTime * .38 + phase * 7.0) * aspect.x,
+      -uTime * (.074 + phase * .085));
+    view.xy = mod(position.xy + rollLakeCamera(drift, uCameraRoll) / aspect + 1.0, 2.0) - 1.0;
     view.w = .52 + phase * .36;
   }
 
@@ -291,7 +295,7 @@ void main() {
     topper = mix(moving, topper, smoothstep(.9, 1.0, uReveal));
   }
   float amount = winterScatter(.53, uScatter);
-  vec3 aim = lakeOrbitPosition(vec3(-.06, .08, .28), uTilt, uView, uTreeX);
+  vec3 aim = lakeOrbitPosition(vec3(-.06, .08, .28), uTilt, uView, uTreeX, uCameraRoll);
   vec3 world = mix(alignWithCamera(topper), aim, amount);
   vec3 vertex = world + position * mix(.53, .21, amount);
   vec4 view = projectWorld(vertex, uMirrored);
@@ -389,6 +393,7 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
   const scene = new Scene();
   const camera = new Camera();
   camera.layers.enable(1);
+  const stage = canvas.closest('#stage');
   const compact = canvas.getBoundingClientRect().width < 704 || matchMedia('(pointer: coarse)').matches;
   const pointer = createPointerField();
   const uniforms = {
@@ -397,6 +402,7 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
     uTreeX: { value: .48 },
     uMirrored: { value: 0 },
     uTilt: { value: new Vector2() }, uViewport: { value: new Vector2() },
+    uCameraRoll: { value: new Vector2(1, 0) },
     uBurst: { value: new Vector3() }, uTime: { value: 0 },
     uOrbitClock: { value: 0 }, uOrbitYaw: { value: 0 }, uScatter: { value: 0 },
     uMotion: { value: 1 }, uScale: { value: 1 }, uReveal: { value: 1 },
@@ -478,6 +484,7 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
     const sin = Math.sin(angle);
     const tiltCos = Math.cos(pitch);
     const tiltSin = Math.sin(pitch);
+    const { x: rollCos, y: rollSin } = uniforms.uCameraRoll.value;
     const center = 1 - 2 * foot;
     const progress = replayAge / REPLAY_SECONDS;
     const reveal = progress * progress * (3 - 2 * progress);
@@ -496,11 +503,11 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
     uniforms.uReveal.value = reveal;
     const frame = {
       time: elapsed, width, height, scatter, reducedMotion, yaw,
-      orbitTime, orbitYaw, center, treeX, cos, sin, tiltCos, tiltSin, reveal, scale,
+      orbitTime, orbitYaw, center, treeX, cos, sin, tiltCos, tiltSin, rollCos, rollSin, reveal, scale,
     };
 
     environment.update(elapsed, foot, scatter, camera, treeX, tiltCos, tiltSin,
-      scale * EYE_DISTANCE / height);
+      scale * EYE_DISTANCE / height, rollCos, rollSin);
     camera.layers.disable(0);
     const reflection = environment.reflection;
     projectPass(frame, true, reflection.width / width);
@@ -552,10 +559,24 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
     renderer.setSize(width, height, false);
     environment.resize(width, height);
     const aspect = width / height;
-    const portrait = Math.min(1, Math.max(0, (.89 - aspect) / .35));
-    foot = .535 - .007 * portrait;
-    treeX = .59 - .09 * portrait;
-    scale = Math.min(height * .067, width * .163, height * (.853 - foot) / LONGEST_MIRROR);
+    const banked = width >= 700 && aspect >= .86;
+    uniforms.uCameraRoll.value.set(banked ? Math.SQRT1_2 : 1, banked ? Math.SQRT1_2 : 0);
+    stage?.classList.toggle('banked-camera', banked);
+    if (banked) {
+      foot = .555;
+      treeX = .495;
+      const rise = LONGEST_TREE * Math.SQRT1_2;
+      const fall = LONGEST_MIRROR * Math.SQRT1_2;
+      scale = Math.min(
+        height * .101, height * (foot - .082) / rise, height * (.925 - foot) / fall,
+        width * (treeX - .077) / rise, width * (.923 - treeX) / fall,
+      );
+    } else {
+      const portrait = Math.min(1, Math.max(0, (.89 - aspect) / .35));
+      foot = .535 - .007 * portrait;
+      treeX = .59 - .09 * portrait;
+      scale = Math.min(height * .067, width * .163, height * (.853 - foot) / LONGEST_MIRROR);
+    }
     if (giftLayoutReady) stageGifts();
     draw();
   }

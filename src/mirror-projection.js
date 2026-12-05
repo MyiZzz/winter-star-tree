@@ -7,8 +7,16 @@ export const mirrorProjectionSource = `
 const float lakeEyeDistance = ${EYE_DISTANCE};
 const float lakeWaterY = ${WATER_Y.toFixed(2)};
 
+vec2 rollLakeCamera(vec2 point, vec2 roll) {
+  return vec2(point.x * roll.x - point.y * roll.y, point.x * roll.y + point.y * roll.x);
+}
+
+vec2 unrollLakeCamera(vec2 point, vec2 roll) {
+  return vec2(point.x * roll.x + point.y * roll.y, -point.x * roll.y + point.y * roll.x);
+}
+
 vec4 projectLakeTree(vec3 position, vec2 turn, vec2 tilt, vec4 view, float treeX,
-    float mirrored) {
+    float mirrored, vec2 roll) {
   float height = position.y - lakeWaterY;
   float vertical = mix(height, -height, mirrored);
   float x = position.x * turn.x + position.z * turn.y;
@@ -16,13 +24,14 @@ vec4 projectLakeTree(vec3 position, vec2 turn, vec2 tilt, vec4 view, float treeX
   float y = vertical * tilt.x - z * tilt.y;
   float depth = vertical * tilt.y + z * tilt.x;
   float magnification = lakeEyeDistance / (lakeEyeDistance - depth);
-  return vec4(vec2(x, y) * view.xy * magnification + vec2(treeX * 2.0 - 1.0, view.z),
+  vec2 cameraPlane = rollLakeCamera(vec2(x, y), roll);
+  return vec4(cameraPlane * view.xy * magnification + vec2(treeX * 2.0 - 1.0, view.z),
     magnification, clamp(depth / (lakeEyeDistance * .90), -.98, .98));
 }
 
-vec3 lakeOrbitPosition(vec3 orbit, vec2 tilt, vec4 view, float treeX) {
-  // Recover a world position on the viewing ray for the existing orbital layout.
-  vec2 projected = (orbit.xy - vec2(treeX * 2.0 - 1.0, view.z)) / view.xy;
+vec3 lakeOrbitPosition(vec3 orbit, vec2 tilt, vec4 view, float treeX, vec2 roll) {
+  // Undo clip scaling before camera roll, then recover the original viewing ray.
+  vec2 projected = unrollLakeCamera((orbit.xy - vec2(treeX * 2.0 - 1.0, view.z)) / view.xy, roll);
   float depth = orbit.z * lakeEyeDistance * .20;
   float vertical = projected.y * tilt.x;
   float rise = tilt.y - vertical / lakeEyeDistance;
