@@ -1,6 +1,6 @@
 import {
   BufferGeometry, CanvasTexture, Float32BufferAttribute, GLSL3, Mesh,
-  NoBlending, RawShaderMaterial, Scene, WebGLRenderTarget,
+  NoBlending, RawShaderMaterial, Scene, Vector2, WebGLRenderTarget,
 } from 'three';
 
 const skyDepth = 0.49;
@@ -87,6 +87,7 @@ uniform sampler2D uReflection;
 uniform float uTime;
 uniform float uFoot;
 uniform float uTreeSpan;
+uniform vec2 uReflectionStretch; // across the reflection, then downstream (viewport heights)
 uniform float uScatter;
 uniform float uAspect;
 out vec4 color;
@@ -103,13 +104,17 @@ vec3 reflectedTree(vec2 uv) {
   return texture(uReflection, vec2(uv.x, 1.0 - uv.y)).rgb;
 }
 
-// Work in viewport-height units, so x and y cover the same distance per pixel.
-vec2 lakeCurrent(vec2 lake, float time) {
-  vec2 advected = lake - time * vec2(.059, .016);
-  float channel = sin(advected.x * 12.0 - advected.y * 26.0);
-  float roll = sin(dot(advected, vec2(9.0, 82.0)) + channel * 1.72);
-  float riffles = sin(dot(advected, vec2(-13.0, 194.0)) + 2.4 * channel);
-  return vec2(roll + .42 * riffles, riffles * .63 + channel * .37);
+// Viewport-height units keep the apparent current consistent across aspect ratios.
+vec4 lakeCurrent(vec2 lake, float time) {
+  vec2 advected = lake - time * vec2(.085, .025);
+  float channel = sin(advected.x * 14.0 - advected.y * 28.0);
+  float roll = sin(dot(advected, vec2(10.0, 84.0)) + channel * 1.82);
+  float riffles = sin(dot(advected, vec2(-16.0, 220.0)) + channel * 2.42);
+  float gaps = .5 + .5 * sin(advected.x * 30.0 + advected.y * 49.0 - channel * 1.68);
+  float broken = smoothstep(.14, .78, gaps);
+  float crests = smoothstep(.77, .995, roll + .11 * riffles) * broken;
+  float crestEdge = smoothstep(.955, 1.0, roll + .024 * riffles) * broken;
+  return vec4(roll + .34 * riffles, riffles * .61 + channel * .39, crests, crestEdge);
 }
 
 void main() {
@@ -122,9 +127,9 @@ void main() {
 
   float depth = uv.y - ${shore};
   vec2 lake = vec2((uv.x - .5) * uAspect, depth);
-  vec2 flow = lakeCurrent(lake, uTime);
+  vec4 flow = lakeCurrent(lake, uTime);
   float bank = smoothstep(0.0, .04, depth);
-  vec2 warp = flow * vec2(.0018 + depth * .033, .0009 + depth * .007) * bank;
+  vec2 warp = flow.xy * vec2(.003 + depth * .048, .0010 + depth * .009) * bank;
   float stride = (.0015 + depth * .045) / max(uAspect, .66);
   vec2 mirror = vec2(uv.x + warp.x / uAspect, ${shore} - depth * 1.68 + warp.y);
   vec2 blur = vec2(stride * 1.52, .0025 + stride * .79);
@@ -132,31 +137,38 @@ void main() {
   vec3 glow = sky(mirror) * .50 + (sky(mirror + blur * 2.1) + sky(mirror - blur * 2.1)) * .25;
   float mirrorStrength = .48 - .29 * smoothstep(.022, .25, depth);
   vec3 water = mix(base, reflected * vec3(.64, .91, 1.04), mirrorStrength);
-  water += glow * (.66 + flow.x * .12) * vec3(.73, .96, 1.0);
+  water += glow * (.65 + flow.x * .14) * vec3(.73, .96, 1.0);
+
+  float shelf = exp(-depth * 112.0) * (.036 + .048 * sin(uv.x * 22.0 + uTime * .23));
+  float waveLight = smoothstep(.015, .14, depth) * (1.0 - .36 * smoothstep(.26, .35, depth));
+  float ripples = smoothstep(.48, .96, flow.y) * (.13 + .14 * flow.z);
+  float waveCrease = flow.z * .19 + flow.w * .39 + ripples;
+  water += vec3(.087, .240, .277) * (shelf + waveCrease * waveLight);
 
   vec2 offset = vec2(lake.x, uv.y - uFoot);
-  float reach = min(min(.949 - uFoot, .186), .407 * uAspect);
+  float widthScale = uReflectionStretch.x;
+  float reach = uReflectionStretch.y;
   float along = offset.y / reach;
   float across = offset.x - offset.y;
-  float widthScale = mix(.59, .68, smoothstep(.50, 1.55, uAspect));
-  if (along > 0.0 && along < 1.08 && abs(across) < .48 * uAspect * widthScale) {
-    // The trunk advances equally right and down in screen pixels; ripples keep their horizontal grain.
+  if (along > 0.0 && along < 1.12 && abs(across) < .48 * uAspect * widthScale) {
+    // Equal rightward and downward travel keeps the reflected centerline at 45 degrees.
     vec2 treeMirror = vec2(.5 + across / (uAspect * widthScale), uFoot - along * uTreeSpan);
-    treeMirror += vec2(warp.x / (uAspect * widthScale), warp.y * 2.4) * mix(.32, 1.2, along);
-    vec2 treeBlur = vec2(.0012 / uAspect + stride * .30, .0018 + .0039 * along);
-    vec3 tree = reflectedTree(treeMirror) * .58
-      + (reflectedTree(treeMirror + treeBlur) + reflectedTree(treeMirror - treeBlur)) * .21;
-    float fade = smoothstep(0.0, .032, along) * (1.0 - smoothstep(1.0, 1.08, along));
-    float shimmer = 1.15 + .26 * flow.y;
-    float strength = 1.0 - .41 * smoothstep(.12, 1.0, uScatter);
-    water += tree * fade * exp2(-.65 * along) * shimmer * strength * vec3(.82, .97, 1.0);
+    float tip = (1.0 - smoothstep(.034, .10, abs(along - 1.0)))
+      * (1.0 - smoothstep(.012, .042, abs(across)));
+    float waveCut = mix(.37 + .48 * flow.z, .21, tip);
+    treeMirror += vec2(warp.x / (uAspect * widthScale), warp.y * 1.65) * waveCut;
+    vec2 treeBlur = vec2((.0011 + .0080 * flow.z) / uAspect, .0014 + .0017 * along)
+      * mix(1.0, .36, tip);
+    vec3 tree = reflectedTree(treeMirror) * .70
+      + (reflectedTree(treeMirror + treeBlur) + reflectedTree(treeMirror - treeBlur)) * .15;
+    float fade = smoothstep(0.0, .024, along) * (1.0 - smoothstep(1.055, 1.12, along));
+    float shimmer = .96 + .13 * flow.y + .19 * flow.z + .08 * tip;
+    float strength = 1.0 - .45 * smoothstep(.12, 1.0, uScatter);
+    water += tree * fade * exp2(-.37 * along) * shimmer * strength * vec3(.83, .97, 1.0);
   }
-
-  float shelf = exp(-depth * 110.0) * (.044 + .052 * sin(uv.x * 22.0 + uTime * .23));
-  float currents = smoothstep(.57, 1.18, flow.x) * (.60 + .40 * flow.y)
-    * smoothstep(.025, .16, depth);
-  water += vec3(.048, .103, .132) * (shelf + currents * .29);
-  water *= 1.0 - .24 * smoothstep(.187, .351, depth);
+  float contact = exp2(-abs(offset.x) * 45.0 - abs(offset.y) * 220.0);
+  water += vec3(.027, .049, .052) * contact * (1.0 - smoothstep(.02, .35, uScatter));
+  water *= 1.0 - .22 * smoothstep(.20, .351, depth);
   color = vec4(water, 1.0);
 }`;
 
@@ -171,7 +183,8 @@ export function createEnvironment(renderer, landscapeCanvas) {
   const skyUniforms = { uTime: { value: 0 }, uAspect: { value: 1 } };
   const uniforms = {
     uTime: { value: 0 }, uFoot: { value: .77 }, uTreeSpan: { value: .62 }, uAspect: { value: 1 },
-    uScatter: { value: 0 }, uSky: { value: sky.texture }, uLand: { value: landscape },
+    uScatter: { value: 0 }, uReflectionStretch: { value: new Vector2(.72, .18) },
+    uSky: { value: sky.texture }, uLand: { value: landscape },
     uReflection: { value: reflection.texture },
   };
 
@@ -190,13 +203,17 @@ export function createEnvironment(renderer, landscapeCanvas) {
   skyScene.add(skyMesh);
   const backdrop = screen(compositeSource, uniforms);
   let sampledFrame = -1;
+  const reflectionTransform = { widthScale: .72, depthScale: .32, reach: .18 };
 
   return {
     backdrop,
     reflection,
+    reflectionTransform,
     resize(width, height) {
       landscape.needsUpdate = true;
-      uniforms.uAspect.value = skyUniforms.uAspect.value = width / height;
+      const aspect = width / height;
+      uniforms.uAspect.value = skyUniforms.uAspect.value = aspect;
+      reflectionTransform.widthScale = .67 + .09 * Math.max(0, Math.min(1, (aspect - .50) / 1.05));
       const skyScale = Math.min(1, 720 / width, 310 / (height * skyDepth));
       sky.setSize(Math.ceil(width * skyScale), Math.ceil(height * skyScale * skyDepth));
       const reflectionScale = Math.min(.65, 760 / width, 470 / height);
@@ -208,6 +225,13 @@ export function createEnvironment(renderer, landscapeCanvas) {
       uniforms.uFoot.value = foot;
       uniforms.uTreeSpan.value = treeSpan;
       uniforms.uScatter.value = scatter;
+      const { widthScale } = reflectionTransform;
+      const aspect = uniforms.uAspect.value;
+      const titleGap = .014 * Math.max(0, Math.min(1, (aspect - .77) / .18));
+      const reach = Math.min(Math.max(.09, .886 - foot - titleGap), .208, .419 * aspect);
+      reflectionTransform.reach = reach;
+      reflectionTransform.depthScale = reach / treeSpan;
+      uniforms.uReflectionStretch.value.set(widthScale, reach);
       const sample = Math.floor(time * sampleRate);
       if (sample === sampledFrame) return false;
       sampledFrame = sample;

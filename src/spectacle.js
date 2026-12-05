@@ -166,6 +166,15 @@ const PROJECTION = `
   ${pointerFieldSource}
 `;
 
+const STAR_PROJECTION = `
+  uniform float uReflecting;
+  uniform vec2 uStarProjection;
+
+  float reflectedStarStretch() {
+    return clamp(.72 * uStarProjection.x / uStarProjection.y, 1.10, 1.60);
+  }
+`;
+
 const POINT_VERTEX = `
 precision highp float;
 precision highp int;
@@ -175,7 +184,7 @@ in vec3 aStyle;
 in vec3 aColor;
 uniform float uScale;
 uniform float uMaxPoint;
-uniform float uReflecting;
+${STAR_PROJECTION}
 ${PROJECTION}
 out vec3 vColor;
 out float vAlpha;
@@ -239,7 +248,18 @@ void main() {
   float energy;
   view.xy = interact(view.xy, phase, influence * uMotion, energy);
   gl_Position = vec4(view.xy, -.44 * orbitDepth, 1.0);
-  gl_PointSize = clamp(size * (1.0 + energy * .24 + uReflecting * .17) * uView.w, 1.0, uMaxPoint);
+  if (uReflecting > .5) {
+    if (kind == 0.0) {
+      float assembled = 1.0 - amount;
+      size *= 1.14 + assembled * .51;
+      alpha *= 1.0 - assembled * .23;
+    } else if (kind == 5.0) {
+      size *= 1.08 * reflectedStarStretch();
+    } else {
+      size *= 1.17;
+    }
+  }
+  gl_PointSize = clamp(size * (1.0 + energy * .24) * uView.w, 1.0, uMaxPoint);
   vColor = mix(aColor, vec3(1.0, .97, .81), energy * .42) * winterLight(view.xy, orbitDepth, uTime, amount);
   vAlpha = min(1.0, alpha * (1.0 + energy * .65));
   vFlare = smoothstep(5.5, 10.1, aStyle.x) * (1.0 - .62 * amount);
@@ -250,6 +270,8 @@ void main() {
 const POINT_FRAGMENT = `
 precision highp float;
 precision highp int;
+${STAR_PROJECTION}
+uniform float uScatter;
 in vec3 vColor;
 in float vAlpha;
 in float vFlare;
@@ -258,6 +280,11 @@ out vec4 color;
 
 void main() {
   vec2 p = gl_PointCoord * vec2(2.0, -2.0) + vec2(-1.0, 1.0);
+  if (vKind == 5 && uReflecting > .5) {
+    // Offset the star's local shear while leaving its center on the lake's diagonal.
+    float shear = min(.38, .55 * uStarProjection.y / uStarProjection.x);
+    p.x = (p.x + shear * p.y) * reflectedStarStretch();
+  }
   float radius = length(p);
   float aura = pow(max(1.0 - radius, 0.0), 2.48);
   if (vKind == 5) {
@@ -270,9 +297,11 @@ void main() {
       * pow(max(1.0 - radius, 0.0), 2.12);
     float facet = .56 + .30 * sin(atan(p.x, p.y) * 4.7 + radius * 3.4);
     vec3 tint = mix(vec3(1.0, .63, .23), vec3(1.0, .95, .67), facet);
-    color = vec4(tint, (star * .99 + aura * .42 + rays * .40) * vAlpha);
+    float glow = mix(aura * .42 + rays * .40, aura * .24 + rays * .16, uReflecting);
+    color = vec4(tint, (star * .99 + glow) * vAlpha);
   } else {
-    float core = 1.0 - smoothstep(.03, .46, radius);
+    float reflectedCanopy = uReflecting * (1.0 - uScatter) * float(vKind == 0);
+    float core = 1.0 - smoothstep(.03, mix(.46, .54, reflectedCanopy), radius);
     float rays = max(exp(-abs(p.x) * 25.0), exp(-abs(p.y) * 25.0)) * aura * vFlare;
     color = vec4(vColor, (aura * .53 + core * .78 + rays * .62) * vAlpha);
   }
@@ -349,7 +378,7 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
     uBurst: { value: new Vector3() }, uTime: { value: 0 },
     uOrbitClock: { value: 0 }, uOrbitYaw: { value: 0 }, uScatter: { value: 0 },
     uMotion: { value: 1 }, uScale: { value: 1 }, uReveal: { value: 1 },
-    uReflecting: { value: 0 },
+    uReflecting: { value: 0 }, uStarProjection: { value: new Vector2(1, 1) },
     uMaxPoint: { value: gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1] },
   };
   const material = (vertexShader, fragmentShader) => new RawShaderMaterial({
@@ -440,8 +469,10 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
     if (sampled || !canAnimate()) {
       camera.layers.disable(0);
       const reflection = environment.reflection;
+      const { widthScale, depthScale } = environment.reflectionTransform;
       uniforms.uView.value.w = reflection.width / width;
       uniforms.uReflecting.value = 1;
+      uniforms.uStarProjection.value.set(widthScale, depthScale);
       renderer.setRenderTarget(reflection);
       renderer.render(scene, camera);
       renderer.setRenderTarget(null);
@@ -492,8 +523,8 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
     renderer.setSize(width, height, false);
     environment.resize(width, height);
     const narrow = width / height < .77;
-    scale = Math.min(height * .109, width * (narrow ? .177 : .165));
-    center = narrow ? .081 : .027;
+    scale = Math.min(height * (narrow ? .109 : .101), width * (narrow ? .177 : .165));
+    center = narrow ? .104 : .133;
     if (giftLayoutReady) stageGifts();
     draw();
   }

@@ -26,6 +26,15 @@ npm run dev
 
 ## 设计参考
 
+湖面更新参考了由内置 ImageGen 生成的[树影参考图](docs/reflection-reference.jpg)。正式页面以实时渲染纹理绘制倒影。
+
+<details>
+<summary>树影参考图生成提示词</summary>
+
+Use case: stylized-concept. Create ONE original cinematic visual reference image for the reflection pass of an existing Three.js Christmas artwork. Landscape 3:2, fine-grained night photograph blended with precise luminous particles, with a dark turquoise lake below a distant blue-white mountain shore and restrained green-blue aurora. One upright Christmas fir built of icy white and jade particles, five distinct tiered boughs, a thin champagne ribbon and one small crisp five-point gold star. The tree stands on the surface, its trunk base near x=47%, y=60%. The lower 40% of the image is lake, with room to see the whole reflected tree. Focus: the actual tree reflection begins exactly under the trunk, is vertically inverted, grows narrower toward the lower right, with its reflected five-point gold star at the far, narrow, downstream tip. The tree-foot to reflected-star displacement is close to equal in screen pixels right and down, a visible 45-degree down-right axis (on 1536x1024, approx x=720→924 and y=615→819), with the reflected bases of branches staying nearly horizontal because of perspective shear. Make the reflected silhouette explicitly recognizable as one tapering set of tiers, wide shoulders closest to the trunk, around five progressively smaller connected stepped boughs below, a readable but dimmer gold star isolated against dark water at the last tip. The reflection retains the ice-green silhouette under the surface with broad calm enough regions between ripples. Clearly moving lake current shown in the image by long broken translucent turquoise wave highlights and curled fine horizontal wave crests that sweep left to right across the lower foreground. At each crest, split and gently offset the reflection by only a few pixels, with light smearing horizontally and staggered converging lines; keep the broad branch contour readable underneath. Subdued specular light, directional and irregular water flow, localized waves overlap and fade. The reflection is dimmer and softer than the source tree with warm gold at the star and a cool submerged outline. Spare, intentional composition. No second upright tree, no freestanding tree on water, no solid neon outline, no enormous star, no saturated uniformly regular lines, no arrows, words, annotations, borders, logos or watermark.
+
+</details>
+
 据自制概念图重排居中构图。用更亮的冰银粒子勾出松枝边缘，缩小树顶星，保留金色光带和湖面倒影。标题用 Pinyon Script，笔画带有香槟金细纹和浅青色的冰面倒光。画面仅保留 “Merry Christmas”。[生成参考图](docs/design-reference.jpg) · [字体与许可证](src/assets/pinyon-OFL.txt)
 
 <details>

@@ -49,9 +49,9 @@ body { margin: 0; }
   --wordmark-stretch: 1.2;
   position: absolute;
   left: 50%;
-  bottom: max(4.5svh, calc(env(safe-area-inset-bottom) + 1.4svh));
+  bottom: max(2.2svh, calc(env(safe-area-inset-bottom) + 1.4svh));
   transform: translateX(-50%) scaleX(var(--wordmark-stretch));
-  font: 400 clamp(44px, min(8.6vw, 10.4svh), 126px)/1.11 Pinyon, 'Snell Roundhand', 'Segoe Script', cursive;
+  font: 400 clamp(44px, min(8.6vw, 9.3svh), 126px)/1.11 Pinyon, 'Snell Roundhand', 'Segoe Script', cursive;
   white-space: nowrap;
   text-align: center;
   user-select: none;
