@@ -1,6 +1,6 @@
 import {
   BufferGeometry, Camera, CustomBlending, DoubleSide, GLSL3,
-  InterleavedBuffer, InterleavedBufferAttribute, Mesh, OneFactor,
+  Float32BufferAttribute, InterleavedBuffer, InterleavedBufferAttribute, Mesh, OneFactor,
   OneMinusSrcAlphaFactor, Points, RawShaderMaterial, Scene, SrcAlphaFactor,
   Uint16BufferAttribute, Vector2, Vector3, Vector4, WebGLRenderer,
 } from 'three';
@@ -8,7 +8,7 @@ import { createEnvironment } from './aurora.js';
 import { createOrbitGifts } from './gift-orbits.js';
 import { placeGifts } from './gifts.js';
 import {
-  mirrorProjectionDefaults, mirrorProjectionSource, TOP_Y as TREE_TOP, WATER_Y as TREE_WATERLINE,
+  EYE_DISTANCE, RESTING_PITCH, mirrorProjectionSource, TOP_Y as TREE_TOP, WATER_Y as TREE_WATERLINE,
 } from './mirror-projection.js';
 import { orbitSource } from './orbit.js';
 import { createPointerField, pointerFieldSource } from './pointer-field.js';
@@ -22,8 +22,10 @@ const ICE = [0.65, 0.88, 1];
 const SILVER = [0.94, 1, 0.98];
 const BURST_SECONDS = 0.36;
 const REPLAY_SECONDS = 4.8;
-const MIRROR_BANK = Math.PI / 4;
-const RESTING_PITCH = mirrorProjectionDefaults.elevation;
+const MIN_PITCH = .23;
+const TREE_HEIGHT = TREE_TOP - TREE_WATERLINE;
+const LONGEST_MIRROR = TREE_HEIGHT * Math.cos(MIN_PITCH) * EYE_DISTANCE /
+  (EYE_DISTANCE + TREE_HEIGHT * Math.sin(MIN_PITCH));
 
 function mixColor(start, end, amount) {
   return start.map((channel, index) => channel + (end[index] - channel) * amount);
@@ -112,23 +114,22 @@ function particleData(compact) {
       color, 3.8 + 5.5 * light ** 2, 0.62 + 0.38 * light, 2);
   }
 
-  for (let index = 0; index < 480; index++) {
+  for (let index = 0; index < 155; index++) {
+    const height = random();
     const angle = random() * TAU;
-    const radius = Math.sqrt(random()) * 1.92;
+    const radius = .036 + .058 * random();
     const light = random();
-    push([Math.cos(angle) * radius, TREE_WATERLINE + (random() - 0.5) * 0.058,
-      Math.sin(angle) * radius],
-      mixColor(JADE, CHAMPAGNE, 0.18 + light * 0.62), 1.35 + 1.5 * light ** 4,
-      (0.08 + 0.27 * light) * (1 - 0.62 * radius / 1.92), 3);
+    push([Math.cos(angle) * radius, TREE_WATERLINE + .44 * height, Math.sin(angle) * radius],
+      mixColor(GOLD, CHAMPAGNE, .35 + light * .65), 1.35 + light * 1.55,
+      (.25 + .52 * light) * (1 - .46 * height), 2);
   }
 
   for (let index = 0; index < (compact ? 215 : 380); index++) {
     const light = random();
     push([random() * 2 - 1, random() * 2 - 1, 0], mixColor(ICE, CHAMPAGNE, light),
-      1.1 + 4.2 * light ** 5, 0.12 + light * 0.37, 4);
+      1.1 + 4.2 * light ** 5, 0.12 + light * 0.37, 3);
   }
 
-  push([0, TREE_TOP, 0], CHAMPAGNE, 1, 1, 5);
   return new Float32Array(particles);
 }
 
@@ -149,7 +150,6 @@ function ribbonData() {
 const PROJECTION = `
   uniform vec4 uView; // scale X/Y, lake contact clip Y, device pixel ratio
   uniform float uTreeX; // normalized horizontal anchor
-  uniform float uLakeBank;
   uniform float uMirrored;
   uniform vec2 uTurn;
   uniform vec2 uTilt;
@@ -164,11 +164,26 @@ const PROJECTION = `
 
   ${orbitSource}
   ${mirrorProjectionSource}
-  vec4 projectTree(vec3 position) {
-    return projectLakeTree(position, uTurn, uTilt, uView, uTreeX, uMirrored, uLakeBank);
+  vec3 alignWithCamera(vec3 point) {
+    return vec3(dot(point.xz, uTurn), point.y, dot(point.xz, vec2(-uTurn.y, uTurn.x)));
+  }
+
+  vec4 projectWorld(vec3 point, float mirrored) {
+    return projectLakeTree(point, vec2(1.0, 0.0), uTilt, uView, uTreeX, mirrored);
   }
 
   ${pointerFieldSource}
+
+  vec4 projectResponsive(vec3 point, float phase, float strength, out float energy) {
+    vec4 view = projectWorld(point, 0.0);
+    vec2 moved = interact(view.xy, phase, strength * uMotion, energy);
+    vec2 offset = (moved - view.xy) / (uView.xy * view.z);
+    // Transfer the pointer movement into world space so the reflection moves with it.
+    point += vec3(offset.x, offset.y * uTilt.x, -offset.y * uTilt.y);
+    point.y = max(point.y, lakeWaterY);
+    return projectWorld(point, uMirrored);
+  }
+
 `;
 
 const POINT_VERTEX = `
@@ -189,69 +204,49 @@ flat out int vKind;
 void main() {
   float phase = aOrbit.z;
   float kind = aStyle.z;
-  if (uMirrored > .5 && (kind == 3.0 || kind == 4.0 || uScatter >= .66)) {
-    // Contact light, snow and the screen-space orbit do not belong to the mirror.
+  if (uMirrored > .5 && kind >= 3.0) {
     gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
     gl_PointSize = 1.0;
     return;
   }
-  float wave = sin(uTime * 1.55 + phase * 6.2831 + position.y * 2.0);
-  vec3 treePosition = position;
-  treePosition.xz *= 1.0 + wave * .012 * float(kind < 3.0);
-  if (kind == 5.0 && uReveal < 1.0) {
-    float angle = 2.22 + uReveal * 36.442475;
-    float radius = 2.16 * pow(1.0 - uReveal, .87) + .035;
-    treePosition = vec3(cos(angle) * radius, -2.41 + uReveal * 5.35, sin(angle) * radius);
-    treePosition = mix(treePosition, position, smoothstep(.9, 1.0, uReveal));
-  }
-  vec4 view = projectTree(treePosition);
-  float amount = uMirrored > .5 ? 0.0 : winterScatter(phase, uScatter);
-  float influence = float(kind < 3.0);
-  float size = aStyle.x * uScale * mix(view.z, 1.0, amount);
-  float shimmer = .77 + .23 * wave;
-  float alpha = aStyle.y * (.79 + .21 * shimmer);
-  float orbitDepth = view.w;
 
+  float wave = sin(uTime * 1.55 + phase * 6.2831 + position.y * 2.0);
+  float amount = winterScatter(phase, uScatter);
+  vec3 world = alignWithCamera(position);
+  world.xz *= 1.0 + wave * .012 * float(kind < 3.0);
+  if (kind < 3.0 && amount > 0.0) {
+    vec3 orbit = starOrbit(aOrbit.xy, phase * 2.0 - 1.0, uOrbitClock, uOrbitYaw);
+    orbit.xy += vec2(sin(phase * 6.2831), .8) * sin(amount * 3.14159) * .12;
+    world = mix(world, lakeOrbitPosition(orbit, uTilt, uView, uTreeX), amount);
+  }
+  if (kind < 3.0 && world.y < lakeWaterY) {
+    gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+    gl_PointSize = 1.0;
+    return;
+  }
+
+  float energy;
+  vec4 view = projectResponsive(world, phase, float(kind < 3.0), energy);
+  float size = aStyle.x * uScale * mix(view.z, 1.0, amount);
+  float alpha = aStyle.y * (.955 + .045 * wave);
   if (kind < 3.0) {
-    if (amount > .0) {
-      vec3 orbit = starOrbit(aOrbit.xy, phase * 2.0 - 1.0, uOrbitClock, uOrbitYaw);
-      vec2 ribbonCurl = vec2(sin(phase * 6.2831), 0.8) * sin(amount * 3.14159) * .12;
-      view.xy = mix(view.xy, orbit.xy + ribbonCurl, amount);
-      orbitDepth = mix(view.w, orbit.z, amount);
-      alpha *= 1.0 + orbitDepth * .20;
-    }
     alpha *= 1.0 - smoothstep(-.16, .13, position.y - (uReveal * 5.67 - 2.47));
     if (kind == 1.0) {
       float hot = pow(.5 + .5 * sin(position.y * 6.0 - uTime * 3.05), 7.0);
-      alpha *= 1.0 + hot * .8 * (1.0 - amount);
+      alpha *= 1.0 + hot * .72 * (1.0 - amount);
       size *= 1.0 + hot * .33 * (1.0 - amount);
     }
     size *= mix(1.0, phase * .43 + .68, amount);
-  } else if (kind == 3.0) {
-    alpha *= 1.0 - .68 * amount;
-  } else if (kind == 4.0) {
+  } else {
     view.xy = vec2(position.x + .042 * sin(uTime * .38 + phase * 7.0),
       mod(position.y + 1.0 - uTime * (.074 + phase * .085), 2.0) - 1.0);
-    orbitDepth = .52 + phase * .36;
-  } else {
-    view.xy = mix(view.xy, vec2(-.06, .08), amount);
-    size = mix(uScale * (60.0 + uReveal * 26.0) * view.z, uScale * 26.0, amount);
-    alpha *= 1.0 - .63 * amount;
-    influence = .18;
+    view.w = .52 + phase * .36;
   }
 
-  float energy = 0.0;
-  if (uMirrored < .5) view.xy = interact(view.xy, phase, influence * uMotion, energy);
-  gl_Position = vec4(view.xy, -.44 * orbitDepth, 1.0);
-  if (uMirrored > .5) {
-    if (kind == 0.0) {
-      size *= 1.43;
-      alpha *= .83;
-    }
-    alpha *= 1.0 - smoothstep(.04, .66, uScatter);
-  }
+  if (uMirrored > .5 && kind == 0.0) size *= 1.31;
+  gl_Position = vec4(view.xy, -.44 * view.w, 1.0);
   gl_PointSize = clamp(size * (1.0 + energy * .24) * uView.w, 1.0, uMaxPoint);
-  vColor = mix(aColor, vec3(1.0, .97, .81), energy * .42) * winterLight(view.xy, orbitDepth, uTime, amount);
+  vColor = mix(aColor, vec3(1.0, .97, .81), energy * .42) * winterLight(view.xy, view.w, uTime, amount);
   vAlpha = min(1.0, alpha * (1.0 + energy * .65));
   vFlare = smoothstep(5.5, 10.1, aStyle.x) * (1.0 - .62 * amount);
   vKind = int(kind);
@@ -262,8 +257,6 @@ const POINT_FRAGMENT = `
 precision highp float;
 precision highp int;
 uniform float uMirrored;
-uniform float uLakeBank;
-uniform vec2 uTilt;
 in vec3 vColor;
 in float vAlpha;
 in float vFlare;
@@ -272,32 +265,65 @@ out vec4 color;
 
 void main() {
   vec2 p = gl_PointCoord * vec2(2.0, -2.0) + vec2(-1.0, 1.0);
-  if (vKind == 5) {
-    float c = cos(uLakeBank);
-    float s = sin(uLakeBank);
-    p = vec2(c * p.x + s * p.y, -s * p.x + c * p.y);
-    if (uMirrored > .5) p.y = -p.y / uTilt.x;
-  }
   float radius = length(p);
   float aura = pow(max(1.0 - radius, 0.0), 2.48);
-  if (vKind == 5) {
-    const float wedge = .6283185;
-    float angle = abs(mod(atan(p.x, p.y) + wedge, 2.0 * wedge) - wedge);
-    float boundary = (.61 * .248 * sin(wedge))
-      / (.61 * sin(angle) + .248 * sin(wedge - angle));
-    float star = 1.0 - smoothstep(boundary - .026, boundary + .011, radius);
-    float rays = max(exp(-abs(p.x) * 86.0), exp(-abs(p.y) * 86.0))
-      * pow(max(1.0 - radius, 0.0), 2.12);
-    float facet = .56 + .30 * sin(atan(p.x, p.y) * 4.7 + radius * 3.4);
-    vec3 tint = mix(vec3(1.0, .63, .23), vec3(1.0, .95, .67), facet);
-    float glow = mix(aura * .42 + rays * .40, aura * .24 + rays * .16, uMirrored);
-    color = vec4(tint, (star * .99 + glow) * vAlpha);
-  } else {
-    float reflectedCanopy = uMirrored * float(vKind == 0);
-    float core = 1.0 - smoothstep(.03, mix(.46, .54, reflectedCanopy), radius);
-    float rays = max(exp(-abs(p.x) * 25.0), exp(-abs(p.y) * 25.0)) * aura * vFlare;
-    color = vec4(vColor, (aura * .53 + core * .78 + rays * .62) * vAlpha);
+  float reflectedCanopy = uMirrored * float(vKind == 0);
+  float core = 1.0 - smoothstep(.03, mix(.46, .54, reflectedCanopy), radius);
+  float rays = max(exp(-abs(p.x) * 25.0), exp(-abs(p.y) * 25.0)) * aura * vFlare;
+  color = vec4(vColor, (aura * .53 + core * .78 + rays * .62) * vAlpha);
+}
+`;
+
+const STAR_VERTEX = `
+precision highp float;
+in vec3 position;
+${PROJECTION}
+out vec2 vStar;
+out float vAlpha;
+out float vHeight;
+
+void main() {
+  vec3 topper = vec3(0.0, ${TREE_TOP.toFixed(2)}, 0.0);
+  if (uReveal < 1.0) {
+    float angle = 2.22 + uReveal * 36.442475;
+    float radius = 2.16 * pow(1.0 - uReveal, .87) + .035;
+    vec3 moving = vec3(cos(angle) * radius, -2.41 + uReveal * 5.35, sin(angle) * radius);
+    topper = mix(moving, topper, smoothstep(.9, 1.0, uReveal));
   }
+  float amount = winterScatter(.53, uScatter);
+  vec3 aim = lakeOrbitPosition(vec3(-.06, .08, .28), uTilt, uView, uTreeX);
+  vec3 world = mix(alignWithCamera(topper), aim, amount);
+  vec3 vertex = world + position * mix(.53, .21, amount);
+  vec4 view = projectWorld(vertex, uMirrored);
+  float clipW = 1.0 / view.z;
+  gl_Position = vec4(vec3(view.xy, -.44 * view.w) * clipW, clipW);
+  vStar = position.xy;
+  vHeight = vertex.y - lakeWaterY;
+  vAlpha = 1.0 - .63 * amount;
+}
+`;
+
+const STAR_FRAGMENT = `
+precision highp float;
+in vec2 vStar;
+in float vAlpha;
+in float vHeight;
+out vec4 color;
+
+void main() {
+  if (vHeight < 0.0) discard;
+  float radius = length(vStar);
+  float aura = pow(max(1.0 - radius, 0.0), 2.48);
+  const float wedge = .6283185;
+  float angle = abs(mod(atan(vStar.x, vStar.y) + wedge, 2.0 * wedge) - wedge);
+  float boundary = (.61 * .248 * sin(wedge))
+    / (.61 * sin(angle) + .248 * sin(wedge - angle));
+  float star = 1.0 - smoothstep(boundary - .025, boundary + .016, radius);
+  float rays = max(exp(-abs(vStar.x) * 65.0), exp(-abs(vStar.y) * 65.0))
+    * pow(max(1.0 - radius, 0.0), 2.12);
+  float facet = .56 + .30 * sin(atan(vStar.x, vStar.y) * 4.7 + radius * 3.4);
+  vec3 tint = mix(vec3(1.0, .63, .23), vec3(1.0, .95, .67), facet);
+  color = vec4(tint, (star * .99 + aura * .40 + rays * .30) * vAlpha);
 }
 `;
 
@@ -312,11 +338,11 @@ out float vTravel;
 out float vEnergy;
 
 void main() {
-  vec4 center = projectTree(position);
-  vec2 tangent = (projectTree(position + aDirection).xy - center.xy) * uViewport;
+  vec3 world = alignWithCamera(position);
+  vec4 base = projectWorld(world, uMirrored);
+  vec2 tangent = (projectWorld(alignWithCamera(position + aDirection), uMirrored).xy - base.xy) * uViewport;
   vec2 normal = normalize(vec2(-tangent.y, tangent.x));
-  vEnergy = 0.0;
-  if (uMirrored < .5) center.xy = interact(center.xy, aPath.x, .14 * uMotion, vEnergy);
+  vec4 center = projectResponsive(world, aPath.x, .14, vEnergy);
   gl_Position = vec4(center.xy + normal * aPath.y * 3.25 / uViewport, -.44 * center.w, 1.0);
   vSide = aPath.y;
   vTravel = aPath.x;
@@ -369,7 +395,7 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
     ...pointer.uniforms,
     uView: { value: new Vector4() }, uTurn: { value: new Vector2() },
     uTreeX: { value: .48 },
-    uLakeBank: { value: 0 }, uMirrored: { value: 0 },
+    uMirrored: { value: 0 },
     uTilt: { value: new Vector2() }, uViewport: { value: new Vector2() },
     uBurst: { value: new Vector3() }, uTime: { value: 0 },
     uOrbitClock: { value: 0 }, uOrbitYaw: { value: 0 }, uScatter: { value: 0 },
@@ -385,6 +411,12 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
   const points = new Points(sceneGeometry(particleData(compact), {
     position: 3, aOrbit: 3, aStyle: 3, aColor: 3,
   }), material(POINT_VERTEX, POINT_FRAGMENT));
+  const starGeometry = new BufferGeometry();
+  starGeometry.setAttribute('position', new Float32BufferAttribute([
+    -1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0,
+  ], 3));
+  starGeometry.setIndex([0, 1, 2, 2, 1, 3]);
+  const star = new Mesh(starGeometry, material(STAR_VERTEX, STAR_FRAGMENT));
   const ribbonGeometry = sceneGeometry(ribbonData(), { position: 3, aDirection: 3, aPath: 2 });
   const indices = [];
   for (let i = 0; i < ribbonGeometry.attributes.position.count - 2; i += 2) {
@@ -396,11 +428,12 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
   const environment = createEnvironment(renderer, landscapeCanvas);
   ribbon.renderOrder = 3;
   points.renderOrder = 4;
-  for (const object of [points, ribbon]) object.frustumCulled = false;
-  for (const object of [points, ribbon, orbitGifts.group]) {
+  star.renderOrder = 5;
+  for (const object of [points, ribbon, star]) object.frustumCulled = false;
+  for (const object of [points, ribbon, star, orbitGifts.group]) {
     object.traverse((part) => part.layers.set(1));
   }
-  scene.add(environment.backdrop, orbitGifts.group, ribbon, points);
+  scene.add(environment.backdrop, orbitGifts.group, ribbon, points, star);
 
   let width = 1;
   let height = 1;
@@ -430,13 +463,12 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
   let burstAge = BURST_SECONDS;
   const canAnimate = () => !paused && !reducedMotion && !disposed && !contextLost;
 
-  function projectPass(frame, bank, mirrored, density) {
+  function projectPass(frame, mirrored, density) {
     const { scale, center } = frame;
     uniforms.uView.value.set(scale * 2 / width, scale * 2 / height, center, density);
     uniforms.uScale.value = Math.max(.55, Math.min(1.25, scale / 98));
-    uniforms.uLakeBank.value = bank;
     uniforms.uMirrored.value = Number(mirrored);
-    orbitGifts.update({ ...frame, bank, mirrored });
+    orbitGifts.update({ ...frame, mirrored });
   }
 
   function draw() {
@@ -447,12 +479,6 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
     const tiltCos = Math.cos(pitch);
     const tiltSin = Math.sin(pitch);
     const center = 1 - 2 * foot;
-    const treeHeight = TREE_TOP - TREE_WATERLINE;
-    const { eyeDistance } = mirrorProjectionDefaults;
-    const mirrorReach = treeHeight * tiltCos * eyeDistance / (eyeDistance + treeHeight * tiltSin);
-    const diagonalReach = mirrorReach * Math.SQRT1_2;
-    const focalScale = Math.min(scale, width * (.89 - treeX) / diagonalReach,
-      height * (.856 - foot) / diagonalReach);
     const progress = replayAge / REPLAY_SECONDS;
     const reveal = progress * progress * (3 - 2 * progress);
     const orbitTime = Math.max(0, elapsed - orbitEpoch);
@@ -470,20 +496,19 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
     uniforms.uReveal.value = reveal;
     const frame = {
       time: elapsed, width, height, scatter, reducedMotion, yaw,
-      orbitTime, orbitYaw, center, treeX, cos, sin, tiltCos, tiltSin, reveal, scale: focalScale,
+      orbitTime, orbitYaw, center, treeX, cos, sin, tiltCos, tiltSin, reveal, scale,
     };
 
-    const sampled = environment.update(elapsed, foot, scatter, camera, treeX);
-    if (sampled || !canAnimate()) {
-      camera.layers.disable(0);
-      const reflection = environment.reflection;
-      projectPass(frame, MIRROR_BANK, true, reflection.width / width);
-      renderer.setRenderTarget(reflection);
-      renderer.render(scene, camera);
-      renderer.setRenderTarget(null);
-      camera.layers.enable(0);
-    }
-    projectPass(frame, 0, false, dpr);
+    environment.update(elapsed, foot, scatter, camera, treeX, tiltCos, tiltSin,
+      scale * EYE_DISTANCE / height);
+    camera.layers.disable(0);
+    const reflection = environment.reflection;
+    projectPass(frame, true, reflection.width / width);
+    renderer.setRenderTarget(reflection);
+    renderer.render(scene, camera);
+    renderer.setRenderTarget(null);
+    camera.layers.enable(0);
+    projectPass(frame, false, dpr);
     renderer.render(scene, camera);
   }
 
@@ -528,9 +553,9 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
     environment.resize(width, height);
     const aspect = width / height;
     const portrait = Math.min(1, Math.max(0, (.89 - aspect) / .35));
-    scale = Math.min(height * (.080 - .009 * portrait), width * .163);
-    foot = .585 - .022 * portrait;
-    treeX = .49 - .07 * portrait;
+    foot = .535 - .007 * portrait;
+    treeX = .59 - .09 * portrait;
+    scale = Math.min(height * .067, width * .163, height * (.853 - foot) / LONGEST_MIRROR);
     if (giftLayoutReady) stageGifts();
     draw();
   }
@@ -605,7 +630,7 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
     },
     rotate(dx, dy) {
       targetYaw += dx * .0085;
-      targetPitch = Math.max(-.04, Math.min(.52, targetPitch + dy * .0038));
+      targetPitch = Math.max(MIN_PITCH, Math.min(.59, targetPitch + dy * .0038));
       if (!canAnimate()) {
         yaw = targetYaw;
         pitch = targetPitch;
@@ -629,7 +654,7 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
       if (giftWarmup) window.cancelIdleCallback(giftWarmup);
       environment.dispose();
       orbitGifts.dispose();
-      for (const object of [ribbon, points]) {
+      for (const object of [ribbon, points, star]) {
         object.geometry.dispose();
         object.material.dispose();
       }

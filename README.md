@@ -22,7 +22,7 @@ npm ci
 npm run dev
 ```
 
-`npm test` 检查礼物动画和光标轨迹。`npm run build` 生成静态站点和可以直接双击的 `dist/冬夜星树.html`。正式版使用 Three.js 的 WebGL 渲染器。树与礼物在同一场景里绘制，湖面实时采样树和礼物的倒影。湖岸抬高，主树和倒影共用焦距。倒影由镜像后的树、光带和挂饰直接绘制，从同一树脚以 45° 向右下延伸。水波使用水面透视，远处密而细，近处宽而亮，并折动树影、极光和冰山的镜像。缺少 WebGL2 时，由 Canvas 2D 绘制树与星海，并保留礼物的出场动画。字体、渲染库与图形均包含在离线版里。
+`npm test` 检查礼物动画和光标轨迹。`npm run build` 生成静态站点和可以直接双击的 `dist/冬夜星树.html`。正式版使用 Three.js 的 WebGL 渲染器。树与礼物在同一场景里绘制，湖面实时采样树和礼物的倒影。主树与倒影每一帧共用相机。树枝、光带、五角星及飞行礼物沿水平水面镜像，树影与树顶在同一竖轴。水面按视线与水平面的交点取样，用波面法线改变反光方向，并按视线角度调节反光强度。远山以岸线上的平面图层参与反射。缺少 WebGL2 时，由 Canvas 2D 绘制树与星海，并保留礼物的出场动画。字体、渲染库与图形均包含在离线版里。
 
 ## 设计参考
 
@@ -47,7 +47,7 @@ Create ONE polished wide 16:9 cinematic concept image for an original interactiv
 点亮动效参考萧安的星光圣诞树，开散与悬浮礼物参考大卫·戴的节日作品。[萧安的原片](https://www.douyin.com/video/7712406250767633690) · [大卫·戴的原片](https://www.douyin.com/video/7712012515467955675)
 
 
-桌面构图比较过平视直影、同机位侧倾、斜侧镜面和平岸斜影。正式版采用平岸斜影。它保留水平岸线，并从独立的 45° 视角绘制三维镜像。[机位实验](https://github.com/MyiZzz/winter-star-tree/tree/codex/mirror-angle-studies)
+早期构图比较过平视直影、同机位侧倾、斜侧镜面和平岸斜影。正式版采用共用机位的水平水面镜像。[机位实验](https://github.com/MyiZzz/winter-star-tree/tree/codex/mirror-angle-studies)
 
 ## 性能验证
 
@@ -72,4 +72,4 @@ Create ONE polished wide 16:9 cinematic concept image for an original interactiv
 
 ### Three.js 正式版
 
-在 Apple M5 上用 Chrome 158 和 ANGLE Metal 对比 `77a0448`。桌面 1440 × 900 和手机模拟 390 × 844（DPR 2）各测两轮，第二轮交换版本顺序。Three.js 版在成树、礼物散开、持续环绕和收回时均约 60 FPS，帧间隔 P95 为 16.7–16.8 毫秒。桌面连续扫动光标时，帧间隔 P95 为 16.8 毫秒。极光与倒影使用缩小的渲染目标，最高每秒更新 30 次。迁移后 JavaScript gzip 体积由约 27 kB 增至 160 kB。
+在 Apple M5 上用 Chrome 158 和 ANGLE Metal 对比 `77a0448`。桌面 1440 × 900 和手机模拟 390 × 844（DPR 2）各测两轮，第二轮交换版本顺序。Three.js 版在成树、礼物散开、持续环绕和收回时均约 60 FPS，帧间隔 P95 为 16.7–16.8 毫秒。桌面连续扫动光标时，帧间隔 P95 为 16.8 毫秒。当时的极光与倒影最高每秒更新 30 次。现在反射目标随主场景同帧更新，极光仍按 30 次每秒采样。迁移后 JavaScript gzip 体积由约 27 kB 增至 160 kB。

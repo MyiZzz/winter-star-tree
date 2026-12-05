@@ -1,8 +1,9 @@
 import {
   BufferGeometry, CanvasTexture, Float32BufferAttribute, GLSL3, Mesh,
-  NoBlending, RawShaderMaterial, Scene, WebGLRenderTarget,
+  NoBlending, RawShaderMaterial, Scene, Vector3, WebGLRenderTarget,
 } from 'three';
 import { lakeSurfaceSource } from './lake-surface.js';
+import { EYE_DISTANCE } from './mirror-projection.js';
 import { horizonRatio as shore } from './landscape.js';
 
 const skyDepth = 0.49;
@@ -90,6 +91,7 @@ uniform float uFoot;
 uniform float uTreeX;
 uniform float uScatter;
 uniform float uAspect;
+uniform vec3 uWaterCamera; // pitch cosine, sine, and focal length in viewport heights
 out vec4 color;
 
 vec3 sky(vec2 uv) {
@@ -106,6 +108,20 @@ vec3 reflectedTree(vec2 uv) {
 
 ${lakeSurfaceSource}
 
+const float eyeDistance = ${EYE_DISTANCE};
+
+vec3 cameraToWorld(vec3 position, vec2 tilt) {
+  return vec3(position.x, dot(position.yz, tilt), dot(position.yz, vec2(-tilt.y, tilt.x)));
+}
+
+vec3 worldToCamera(vec3 position, vec2 tilt) {
+  return vec3(position.x, dot(position.yz, vec2(tilt.x, -tilt.y)), dot(position.yz, tilt.yx));
+}
+
+vec2 rayToUv(vec3 cameraRay, vec2 anchor, float focal) {
+  return anchor + cameraRay.xy * vec2(1.0 / uAspect, -1.0) * focal / max(-cameraRay.z, .012);
+}
+
 void main() {
   vec2 uv = vUv;
   vec3 base = landscape(uv);
@@ -115,40 +131,67 @@ void main() {
   }
 
   float depth = uv.y - ${shore};
-  vec2 lake = vec2((uv.x - .5) * uAspect, depth);
-  vec4 flow = lakeSurface(lake, uTime);
-  float nearWater = smoothstep(.025, .41, depth);
-  float bank = smoothstep(0.0, .041, depth);
-  vec2 warp = flow.xy * mix(vec2(.0026, .0015), vec2(.027, .0085), nearWater) * bank;
-  float stride = (.0014 + depth * .029) / max(uAspect, .64);
-  vec2 mirror = vec2(uv.x + warp.x / uAspect, ${shore} - depth * 1.43 + warp.y);
-  vec2 blur = vec2(stride * 1.40, .0021 + stride * .55);
-  vec3 reflected = landscape(mirror) * .57 + (landscape(mirror + blur) + landscape(mirror - blur)) * .215;
-  vec3 glow = sky(mirror) * .52 + (sky(mirror + blur * 1.8) + sky(mirror - blur * 1.8)) * .24;
-  float mirrorStrength = mix(.52, .18, nearWater);
-  vec3 water = mix(base, reflected * vec3(.64, .90, 1.04), mirrorStrength);
-  water += glow * (.64 + flow.y * .14) * vec3(.71, .93, 1.0);
+  float focal = uWaterCamera.z;
+  vec2 tilt = uWaterCamera.xy;
+  vec2 anchor = vec2(uTreeX, uFoot);
+  vec2 projected = (uv - anchor) * vec2(uAspect, -1.0) / focal;
+  vec3 cameraRay = vec3(projected, -1.0);
+  vec3 eye = vec3(0.0, eyeDistance * tilt.y, eyeDistance * tilt.x);
+  vec3 viewRay = cameraToWorld(cameraRay, tilt);
+  float hitDistance = eye.y / max(-viewRay.y, .025);
+  vec3 waterPoint = eye + hitDistance * viewRay;
+  vec4 flow = lakeSurface(waterPoint.xz * vec2(.21, -.21), depth, uTime);
 
-  float shelf = exp(-depth * 126.0) * (.025 + .029 * sin(uv.x * 22.0 + uTime * .23));
-  float waveLight = bank * mix(.42, 1.12, nearWater);
-  water += vec3(.095, .232, .272) * (shelf + waveLight * (flow.z * .43 + flow.w * .92));
-
+  float nearWater = smoothstep(.03, .42, depth);
+  float bank = smoothstep(0.0, .023, depth);
   vec2 contact = vec2((uv.x - uTreeX) * uAspect, uv.y - uFoot);
-  // The render target already contains the projected mirror geometry. The water only refracts it.
-  float nearContact = exp2(-dot(contact * vec2(31.0, 225.0), contact * vec2(31.0, 225.0)));
-  vec2 rippleOffset = vec2(warp.x / uAspect, warp.y) * mix(.54, .83, flow.w) * (1.0 - .71 * nearContact);
-  vec2 treeRay = uv + rippleOffset;
-  vec2 spread = vec2((.0013 + .0047 * flow.w) / uAspect, .0007 + .0011 * nearWater);
-  vec3 tree = reflectedTree(treeRay) * .64
-    + (reflectedTree(treeRay + spread) + reflectedTree(treeRay - spread)) * .18;
-  float reflectionStrength = .62 * (1.0 - .51 * smoothstep(.08, 1.0, uScatter));
-  float distanceToFoot = length(contact);
-  float shimmer = .97 + .15 * flow.y + .17 * flow.w;
-  float waterSide = smoothstep(-.024, .028, contact.y);
-  water += tree * reflectionStrength * exp2(-.47 * distanceToFoot) * shimmer
-    * vec3(.79, .94, 1.0) * bank * waterSide;
-  water += vec3(.058, .080, .083) * nearContact * (1.0 - smoothstep(.02, .32, uScatter));
-  water *= 1.0 - .21 * smoothstep(.24, .48, depth);
+  vec2 footShape = contact * vec2(35.0, 160.0);
+  float atFoot = exp2(-dot(footShape, footShape));
+  float roughness = mix(.006, .0135, nearWater) * (1.0 - .67 * atFoot);
+  vec3 normal = normalize(vec3(flow.x * roughness, 1.0, -flow.y * roughness));
+
+  // A reflected viewing ray samples the virtual scene on the opposite side of the mean plane.
+  vec3 reflectedRay = reflect(normalize(viewRay), normal);
+  vec3 virtualRay = reflectedRay * vec3(1.0, -1.0, 1.0);
+  float treeDistance = max(.55, waterPoint.z / max(-virtualRay.z, .04));
+  // Reproject at the tree's depth so near reflections do not warp like distant sky.
+  vec3 virtualTreePoint = waterPoint + virtualRay * treeDistance - eye;
+  vec2 treeRay = rayToUv(worldToCamera(virtualTreePoint, tilt), anchor, focal);
+  vec2 spread = vec2((.0009 + .0022 * nearWater) / uAspect, .0006 + .0008 * nearWater);
+  vec3 tree = reflectedTree(treeRay) * .72
+    + (reflectedTree(treeRay + spread) + reflectedTree(treeRay - spread)) * .14;
+  float visibleRay = 1.0 - smoothstep(.95, 1.0, abs(treeRay.x * 2.0 - 1.0));
+  visibleRay *= 1.0 - smoothstep(.97, 1.03, treeRay.y);
+
+  // Model the painted distant range as a vertical plane through the far shore.
+  float shoreRise = (uFoot - ${shore}) / focal;
+  float shoreZ = eyeDistance * shoreRise / min(shoreRise * tilt.x - tilt.y, -.025);
+  float ridgeDistance = (waterPoint.z - shoreZ) / max(-virtualRay.z, .025);
+  vec3 virtualRidge = waterPoint + virtualRay * ridgeDistance;
+  vec3 actualRidge = virtualRidge * vec3(1.0, -1.0, 1.0) - eye;
+  vec2 ridgeUv = rayToUv(worldToCamera(actualRidge, tilt), anchor, focal);
+  float shoreMask = 1.0 - smoothstep(${shore} - .010, ${shore} + .018, ridgeUv.y);
+  float ridgeMask = smoothstep(${shore} - .164, ${shore} - .072, ridgeUv.y) * shoreMask;
+  vec3 ridge = landscape(vec2(ridgeUv.x, min(ridgeUv.y, ${shore} - .001)));
+  vec3 skyRay = worldToCamera(reflectedRay, tilt);
+  vec2 skyUv = rayToUv(skyRay, anchor, focal);
+  float skyMask = smoothstep(-.33, -.025, skyUv.y) * smoothstep(-.025, .16, -skyRay.z);
+  vec3 light = sky(skyUv) * skyMask;
+
+  float cosine = clamp(dot(-normalize(viewRay), normal), 0.0, 1.0);
+  float fresnel = .0204 + .9796 * pow(1.0 - cosine, 5.0);
+  vec3 water = base * (1.0 - .44 * fresnel);
+  float shoreHaze = mix(.50, 1.0, smoothstep(0.0, .024, depth));
+  water += (ridge * ridgeMask * vec3(.66, .88, 1.02) + light * vec3(.74, .96, 1.0))
+    * (fresnel * 1.65) * shoreHaze;
+  float reflectionExposure = mix(3.2, 6.05, nearWater);
+  water += tree * vec3(.88, .96, 1.0) * min(.83, reflectionExposure * fresnel)
+    * visibleRay * bank * (1.0 - .24 * flow.w);
+
+  float waveLight = bank * mix(.31, .74, nearWater);
+  water += vec3(.068, .174, .211) * waveLight * (flow.z * .43 + flow.w * .61);
+  water += vec3(.031, .052, .057) * atFoot * (1.0 - smoothstep(.02, .45, uScatter));
+  water *= 1.0 - .16 * nearWater;
   color = vec4(water, 1.0);
 }`;
 
@@ -163,7 +206,8 @@ export function createEnvironment(renderer, landscapeCanvas) {
   const skyUniforms = { uTime: { value: 0 }, uAspect: { value: 1 } };
   const uniforms = {
     uTime: { value: 0 }, uFoot: { value: .555 }, uAspect: { value: 1 },
-    uScatter: { value: 0 }, uTreeX: { value: .44 },
+    uScatter: { value: 0 }, uTreeX: { value: .5 },
+    uWaterCamera: { value: new Vector3(.94, .343, .94) },
     uSky: { value: sky.texture }, uLand: { value: landscape },
     uReflection: { value: reflection.texture },
   };
@@ -197,19 +241,19 @@ export function createEnvironment(renderer, landscapeCanvas) {
       reflection.setSize(Math.ceil(width * reflectionScale), Math.ceil(height * reflectionScale));
       sampledFrame = -1;
     },
-    update(time, foot, scatter, skyCamera, treeX) {
+    update(time, foot, scatter, skyCamera, treeX, tiltCos, tiltSin, focal) {
       uniforms.uTime.value = time;
       uniforms.uFoot.value = foot;
       uniforms.uScatter.value = scatter;
       uniforms.uTreeX.value = treeX;
+      uniforms.uWaterCamera.value.set(tiltCos, tiltSin, focal);
       const sample = Math.floor(time * sampleRate);
-      if (sample === sampledFrame) return false;
+      if (sample === sampledFrame) return;
       sampledFrame = sample;
       skyUniforms.uTime.value = sample / sampleRate;
       renderer.setRenderTarget(sky);
       renderer.render(skyScene, skyCamera);
       renderer.setRenderTarget(null);
-      return true;
     },
     dispose() {
       geometry.dispose();

@@ -1,10 +1,6 @@
 export const lakeSurfaceSource = `
-// lake is measured in viewport heights, with y = 0 at the shoreline.
-// Rays meet a level plane at a distance inversely proportional to their drop.
-vec4 lakeSurface(vec2 lake, float time) {
-  float rayDrop = max(.065, lake.y + .115);
-  float distance = .23 / rayDrop;
-  vec2 surface = vec2(lake.x * distance, distance);
+// Surface coordinates come from the viewing ray's intersection with the water plane.
+vec4 lakeSurface(vec2 surface, float depth, float time) {
 
   const vec2 bendDirection = vec2(6.1, 4.7);
   const vec2 swellDirection = vec2(5.2, 23.0);
@@ -23,7 +19,7 @@ vec4 lakeSurface(vec2 lake, float time) {
     + .0048 * fine * cos(ripplePhase) * (rippleDirection - .81 * bendSlope);
   vec2 normal = -slope * inversesqrt(1.0 + dot(slope, slope));
 
-  float foreground = smoothstep(.015, .29, lake.y);
+  float foreground = smoothstep(.015, .36, depth);
   float breaks = sin(dot(surface, vec2(33.0, 13.0)) + 1.1 * bend - time * .81 + .33 * ripple);
   float patches = smoothstep(-.18, .72, breaks);
   float broad = smoothstep(.55, .96, swell + .12 * ripple * fine);

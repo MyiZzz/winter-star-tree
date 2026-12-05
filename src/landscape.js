@@ -1,7 +1,7 @@
 import { drawMountains } from './mountains.js';
 
 const tau = Math.PI * 2;
-export const horizonRatio = .512;
+export const horizonRatio = .470;
 
 function seededRandom(seed) {
   return () => {
@@ -124,7 +124,7 @@ export function createLandscape(canvas) {
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     const night = ctx.createLinearGradient(0, 0, 0, height);
     night.addColorStop(0, '#030b15');
-    night.addColorStop(0.46, '#0a202a');
+    night.addColorStop(horizonRatio - .17, '#0a202a');
     night.addColorStop(horizonRatio - .041, '#26434e');
     night.addColorStop(horizonRatio + .015, '#172f3b');
     night.addColorStop(0.87, '#0b1c27');

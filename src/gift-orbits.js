@@ -27,7 +27,6 @@ uniform vec3 uPose; // camera yaw, scatter, motion
 uniform vec3 uTreeView;
 uniform vec4 uTreeAxes;
 uniform float uTreeX;
-uniform float uLakeBank;
 uniform float uMirrored;
 uniform float uReveal;
 uniform int uWake;
@@ -54,12 +53,24 @@ const float thicknesses[21] = float[21](
   .039, .062, .076, .041, .045, .092
 );
 
-vec3 giftPosition(vec4 tree, vec3 orbit, float phase, float amount) {
+vec4 giftView(vec3 world, float mirrored) {
+  return projectLakeTree(world, vec2(1.0, 0.0), uTreeAxes.zw,
+    vec4(uTreeView, 1.0), uTreeX, mirrored);
+}
+
+vec3 giftWorldPosition(vec3 orbit, float phase, float amount) {
+  vec2 turn = uTreeAxes.xy;
+  vec3 branch = vec3(aBranch.x * turn.x + aBranch.z * turn.y, aBranch.y,
+    aBranch.z * turn.x - aBranch.x * turn.y);
+  if (amount <= 0.0) return branch;
+
   vec2 pad = aStyle.x * .91 / uViewport;
   orbit.xy = clamp(orbit.xy, vec2(-1.0 + pad.x, -.64 + pad.y * .38),
     vec2(1.0 - pad.x, 1.0 - pad.y));
   vec2 curl = vec2(sin(phase * 6.2831), .8) * sin(amount * 3.14159) * .12;
-  return mix(vec3(tree.xy, tree.w), vec3(orbit.xy + curl, orbit.z), amount);
+  orbit.xy += curl;
+  vec3 destination = lakeOrbitPosition(orbit, uTreeAxes.zw, vec4(uTreeView, 1.0), uTreeX);
+  return mix(branch, destination, amount);
 }
 
 vec3 rotateGift(vec3 point, float yaw, float pitch, float roll) {
@@ -80,12 +91,10 @@ void main() {
   vec2 corner = corners[gl_VertexID % 6];
   float phase = float(gl_InstanceID) * 1.883 + aOrbit.w * .477;
   float seed = fract(phase * .159154943);
-  float amount = uMirrored > .5 ? 0.0 : winterScatter(seed, uPose.y);
+  float amount = winterScatter(seed, uPose.y);
   float layer = aStyle.w;
   float reveal = 1.0 - smoothstep(-.12, .18, aBranch.y - (uReveal * 5.67 - 2.47));
   float presence = mix(aBranch.w * reveal, 1.0, smoothstep(.10, .61, amount));
-  vec4 tree = projectLakeTree(aBranch.xyz, uTreeAxes.xy, uTreeAxes.zw,
-    vec4(uTreeView, 1.0), uTreeX, uMirrored, uLakeBank);
   vOpacity = .0;
   vUV = corner + .5;
   vFace = 1.0;
@@ -95,22 +104,25 @@ void main() {
   gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
 
   if (presence < .025) return;
+  float unitsPerPixel = 2.0 / (uTreeView.y * uViewport.y);
   if (uWake == 1) {
     if (layer > 1.5 || (layer > .5 && gl_InstanceID % 4 != 0)) return;
     float step = float(plane) + 1.0;
     float offset = step * (.064 + .022 * fract(phase));
     vec3 orbit = starOrbit(aOrbit.xy, aOrbit.z, max(0.0, uClock.y - offset), uClock.z);
-    vec3 center = giftPosition(tree, orbit, seed, amount);
+    vec3 world = giftWorldPosition(orbit, seed, amount);
+    vec4 source = giftView(world, 0.0);
     float sparkle = .65 + .35 * sin(phase + step * 1.77 + uClock.y * 4.4);
     float embark = 1.0 - smoothstep(.62, .98, amount);
     float size = (2.9 + sparkle * 2.7 + embark * 2.2) * (1.0 - step * .072);
-    center.xy += vec2(cos(phase + step * 5.2), sin(phase + step * 3.65))
-      * step * (1.3 + embark * .58) / uViewport;
+    vec2 drift = vec2(cos(phase + step * 5.2), sin(phase + step * 3.65))
+      * step * (1.3 + embark * .58) * .5;
+    float worldPerPixel = unitsPerPixel / source.z;
+    vec4 projected = giftView(world + vec3((drift + corner * size) * worldPerPixel, 0.0), uMirrored);
     vOpacity = (embark * .42 + .40) * (1.0 - step * .12)
       * smoothstep(.06, .35, amount) * presence * (1.0 + orbit.z * .23) * sparkle;
-    vSceneLight = winterLight(center.xy, center.z, uClock.x, amount);
-    gl_Position = vec4(center.xy + corner * size * 2.0 / uViewport,
-      -center.z * .44 + .011, 1.0);
+    vSceneLight = winterLight(source.xy, source.w, uClock.x, amount);
+    gl_Position = vec4(projected.xy, -.44 * projected.w + .011, 1.0);
     return;
   }
 
@@ -129,10 +141,15 @@ void main() {
     face = corner.y + .5;
   }
   vec3 orbit = starOrbit(aOrbit.xy, aOrbit.z, uClock.y, uClock.z);
-  vec3 center = giftPosition(tree, orbit, seed, amount);
-  float treeSize = min(aStyle.x * .68, uTreeView.y * uViewport.y * .218) * tree.z;
+  vec3 world = giftWorldPosition(orbit, seed, amount);
+  vec4 source = giftView(world, 0.0);
+  float treeSize = min(aStyle.x * .68, uTreeView.y * uViewport.y * .218);
   float sizeLimit = min(uViewport.x * .16, uViewport.y * .115);
-  float size = mix(treeSize, min(sizeLimit, aStyle.x * (1.0 + orbit.z * .16)), amount);
+  float orbitSize = min(sizeLimit, aStyle.x * (1.0 + orbit.z * .16));
+  // The same solid is rendered in both passes. Size from the real object's camera.
+  float size = unitsPerPixel * mix(treeSize, orbitSize / source.z, amount);
+  // Keep the entire rotating contour above the surface, even for low orbital rays.
+  world.y = max(world.y, lakeWaterY + .73 * size + .025);
 
   float relief = (face - .5) * thicknesses[int(aOrbit.w)];
   float freeYaw = .26 * sin(phase + uClock.y * .57) + .16 * sin(phase * .48 + uPose.x * .63);
@@ -144,26 +161,21 @@ void main() {
   float taper = mix(.98, 1.0, face);
   vec2 planePoint = (surface - .5) * vec2(1.0, -1.0);
   vec3 local = rotateGift(vec3(planePoint * taper, relief), localYaw, localPitch, roll) * size;
-  if (uMirrored > .5) local.y *= -uTreeAxes.z;
-  float bankCos = cos(uLakeBank);
-  float bankSin = sin(uLakeBank);
-  local.xy = vec2(local.x * bankCos - local.y * bankSin, local.x * bankSin + local.y * bankCos);
+  vec4 projected = giftView(world + local, uMirrored);
 
   float tile = aOrbit.w;
   vec2 tileOrigin = vec2(mod(tile, float(${ATLAS_COLUMNS})), floor(tile / float(${ATLAS_COLUMNS}))) * float(${TILE_SIZE});
   vUV = (tileOrigin + vec2(1.35) + textureUV * float(${TILE_SIZE - 3})) / uAtlasSize;
   vFace = wall ? 2.0 : face;
-  vDepthLight = mix(.81, 1.05, clamp(center.z * .52 + .49, .0, 1.0))
+  vDepthLight = mix(.81, 1.05, clamp(source.w * .52 + .49, .0, 1.0))
     * (.94 + .06 * cos(localYaw - .29) * cos(localPitch + .41));
   if (wall) {
     vec3 normal = rotateGift(vec3(-inner.x, inner.y, 0.0), localYaw, localPitch, roll);
     vDepthLight *= .64 + max(0.0, dot(normal, vec3(-.61, .68, .36))) * .24;
   }
   vOpacity = mix(.97, aStyle.z, amount) * presence;
-  if (uMirrored > .5) vOpacity *= 1.0 - smoothstep(.04, .66, uPose.y);
-  vSceneLight = mix(winterLight(center.xy, center.z, uClock.x, amount), vec3(.88, .96, 1.02), .36);
-  gl_Position = vec4(center.xy + local.xy * 2.0 / uViewport,
-    -center.z * .44 - local.z * 1.5 / uViewport.y, 1.0);
+  vSceneLight = mix(winterLight(source.xy, source.w, uClock.x, amount), vec3(.88, .96, 1.02), .36);
+  gl_Position = vec4(projected.xy, -.44 * projected.w, 1.0);
 }
 `;
 
@@ -316,7 +328,6 @@ export function createOrbitGifts() {
     uTreeView: { value: new THREE.Vector3() },
     uTreeAxes: { value: new THREE.Vector4() },
     uTreeX: { value: 0.5 },
-    uLakeBank: { value: 0 },
     uMirrored: { value: 0 },
     uReveal: { value: 1 },
     uAtlas: { value: null },
@@ -396,9 +407,9 @@ export function createOrbitGifts() {
         buffer.needsUpdate = true;
       }
     },
-    update({ time, width, height, scatter, reducedMotion, yaw, orbitTime, orbitYaw, scale, center, treeX, cos, sin, tiltCos, tiltSin, reveal, bank, mirrored }) {
-      const visibleCount = mirrored || scatter < .08 ? ornamentCount : count;
-      group.visible = Boolean(visibleCount && atlasImage && !disposed && !(mirrored && scatter >= .66));
+    update({ time, width, height, scatter, reducedMotion, yaw, orbitTime, orbitYaw, scale, center, treeX, cos, sin, tiltCos, tiltSin, reveal, mirrored }) {
+      const visibleCount = scatter < .08 ? ornamentCount : count;
+      group.visible = Boolean(visibleCount && atlasImage && !disposed);
       if (!group.visible) return;
       uniforms.uViewport.value.set(width, height);
       uniforms.uClock.value.set(time, orbitTime, orbitYaw);
@@ -406,11 +417,10 @@ export function createOrbitGifts() {
       uniforms.uTreeView.value.set(scale * 2 / width, scale * 2 / height, center);
       uniforms.uTreeAxes.value.set(cos, sin, tiltCos, tiltSin);
       uniforms.uTreeX.value = treeX;
-      uniforms.uLakeBank.value = bank;
       uniforms.uMirrored.value = Number(mirrored);
       uniforms.uReveal.value = reveal;
       solid.geometry.instanceCount = visibleCount;
-      wakes.visible = !mirrored && !reducedMotion && scatter > .10;
+      wakes.visible = !reducedMotion && scatter > .10;
       wakes.geometry.instanceCount = count;
     },
     dispose() {

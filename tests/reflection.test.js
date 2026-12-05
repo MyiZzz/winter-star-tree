@@ -1,29 +1,28 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mirrorProjectionDefaults, TOP_Y, WATER_Y } from '../src/mirror-projection.js';
+import { EYE_DISTANCE, RESTING_PITCH, TOP_Y, WATER_Y } from '../src/mirror-projection.js';
 
-test('共用焦距的镜像从树脚向右下投射四十五度', () => {
-  const { foot, treeX, elevation, eyeDistance, bank } = mirrorProjectionDefaults;
-  const treeHeight = TOP_Y - WATER_Y;
-  const focalScale = .071;
+test('水平水面的镜像共用消失点和树脚，倒影与树顶沿同一竖轴', () => {
+  const scale = .062;
+  const foot = .535;
+  const treeX = .59;
+  const focal = EYE_DISTANCE * scale;
 
-  function project(height, mirror, roll, aspect) {
-    const vertical = mirror ? -height : height;
-    const depth = vertical * Math.sin(elevation);
-    const up = vertical * Math.cos(elevation) * eyeDistance / (eyeDistance - depth);
-    return {
-      x: treeX - up * Math.sin(roll) * focalScale / aspect,
-      y: foot - up * Math.cos(roll) * focalScale,
-    };
+  function project(x, y, z, pitch) {
+    const h = y - WATER_Y;
+    const c = Math.cos(pitch);
+    const s = Math.sin(pitch);
+    const depth = EYE_DISTANCE - h * s - z * c;
+    return [treeX + focal * x / depth, foot - focal * (h * c - z * s) / depth];
   }
 
-  for (const aspect of [1440 / 900, 390 / 844, 320 / 1000]) {
-    assert.deepEqual(project(0, false, 0, aspect), project(0, true, bank, aspect));
-    const star = project(treeHeight, false, 0, aspect);
-    const mirror = project(treeHeight, true, bank, aspect);
-    const right = (mirror.x - treeX) * aspect;
-    const down = mirror.y - foot;
-    assert.ok(right > 0 && Math.abs(right - down) < 1e-12);
-    assert.ok(down < foot - star.y);
+  for (const pitch of [.23, RESTING_PITCH, .59]) {
+    assert.deepEqual(project(0, WATER_Y, 0, pitch), [treeX, foot]);
+    const upright = project(0, TOP_Y, 0, pitch);
+    const reflected = project(0, 2 * WATER_Y - TOP_Y, 0, pitch);
+    assert.equal(upright[0], reflected[0]);
+    assert.ok(upright[1] < foot && reflected[1] > foot);
+    assert.ok(reflected[1] - foot < foot - upright[1]);
+    assert.ok(reflected[1] < .86);
   }
 });
