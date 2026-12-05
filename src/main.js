@@ -1,3 +1,4 @@
+import { addStudySwitcher } from './mirror-study.js';
 import { createGiftAtlas, createGifts } from './gifts.js';
 import { createLandscape } from './landscape.js';
 import { createSound } from './sound.js';
@@ -191,3 +192,5 @@ soundButton.addEventListener('click', async () => {
     soundButton.setAttribute('aria-label', '当前浏览器无法播放冬夜铃声');
   }
 });
+
+if (import.meta.env.DEV) addStudySwitcher();

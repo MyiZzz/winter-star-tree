@@ -1,3 +1,4 @@
+import { study } from './mirror-study.js';
 import {
   BufferGeometry, Camera, CustomBlending, DoubleSide, GLSL3,
   InterleavedBuffer, InterleavedBufferAttribute, Mesh, OneFactor,
@@ -7,6 +8,7 @@ import {
 import { createEnvironment } from './aurora.js';
 import { createOrbitGifts } from './gift-orbits.js';
 import { placeGifts } from './gifts.js';
+import { mirrorProjectionDefaults, mirrorProjectionSource } from './mirror-projection.js';
 import { orbitSource } from './orbit.js';
 import { createPointerField, pointerFieldSource } from './pointer-field.js';
 
@@ -21,7 +23,9 @@ const BURST_SECONDS = 0.36;
 const REPLAY_SECONDS = 4.8;
 const TREE_TOP = 3.06;
 const TREE_WATERLINE = -2.68;
-const RESTING_PITCH = 0.128;
+const LAKE_VIEW = study;
+const SHARED_CAMERA = LAKE_VIEW.sourceBank === LAKE_VIEW.mirrorBank;
+const RESTING_PITCH = mirrorProjectionDefaults.elevation;
 
 function mixColor(start, end, amount) {
   return start.map((channel, index) => channel + (end[index] - channel) * amount);
@@ -145,8 +149,10 @@ function ribbonData() {
 }
 
 const PROJECTION = `
-  uniform vec4 uView; // scale X/Y in clip units, vertical offset, device pixel ratio
+  uniform vec4 uView; // scale X/Y, lake contact clip Y, device pixel ratio
   uniform float uTreeX; // normalized horizontal anchor
+  uniform float uLakeBank;
+  uniform float uMirrored;
   uniform vec2 uTurn;
   uniform vec2 uTilt;
   uniform vec2 uViewport;
@@ -159,20 +165,12 @@ const PROJECTION = `
   uniform float uReveal;
 
   ${orbitSource}
+  ${mirrorProjectionSource}
   vec4 projectTree(vec3 position) {
-    return winterTree(position, uTurn, uTilt, uView.xyz, uTreeX);
+    return projectLakeTree(position, uTurn, uTilt, uView, uTreeX, uMirrored, uLakeBank);
   }
 
   ${pointerFieldSource}
-`;
-
-const STAR_PROJECTION = `
-  uniform float uReflecting;
-  uniform vec3 uStarProjection; // width scale, depth scale, lateral slope
-
-  float reflectedStarStretch() {
-    return clamp(.72 * uStarProjection.x / uStarProjection.y, 1.10, 1.60);
-  }
 `;
 
 const POINT_VERTEX = `
@@ -184,7 +182,6 @@ in vec3 aStyle;
 in vec3 aColor;
 uniform float uScale;
 uniform float uMaxPoint;
-${STAR_PROJECTION}
 ${PROJECTION}
 out vec3 vColor;
 out float vAlpha;
@@ -194,8 +191,8 @@ flat out int vKind;
 void main() {
   float phase = aOrbit.z;
   float kind = aStyle.z;
-  if (uReflecting > .5 && (kind == 3.0 || kind == 4.0)) {
-    // Surface rings and airborne snow are outside the reflected subject.
+  if (uMirrored > .5 && (kind == 3.0 || kind == 4.0 || uScatter >= .66)) {
+    // Contact light, snow and the screen-space orbit do not belong to the mirror.
     gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
     gl_PointSize = 1.0;
     return;
@@ -210,7 +207,7 @@ void main() {
     treePosition = mix(treePosition, position, smoothstep(.9, 1.0, uReveal));
   }
   vec4 view = projectTree(treePosition);
-  float amount = winterScatter(phase, uScatter);
+  float amount = uMirrored > .5 ? 0.0 : winterScatter(phase, uScatter);
   float influence = float(kind < 3.0);
   float size = aStyle.x * uScale * mix(view.z, 1.0, amount);
   float shimmer = .77 + .23 * wave;
@@ -240,24 +237,20 @@ void main() {
     orbitDepth = .52 + phase * .36;
   } else {
     view.xy = mix(view.xy, vec2(-.06, .08), amount);
-    size = mix(uScale * (60.0 + uReveal * 26.0), uScale * 26.0, amount);
+    size = mix(uScale * (60.0 + uReveal * 26.0) * view.z, uScale * 26.0, amount);
     alpha *= 1.0 - .63 * amount;
     influence = .18;
   }
 
-  float energy;
-  view.xy = interact(view.xy, phase, influence * uMotion, energy);
+  float energy = 0.0;
+  if (uMirrored < .5) view.xy = interact(view.xy, phase, influence * uMotion, energy);
   gl_Position = vec4(view.xy, -.44 * orbitDepth, 1.0);
-  if (uReflecting > .5) {
+  if (uMirrored > .5) {
     if (kind == 0.0) {
-      float assembled = 1.0 - amount;
-      size *= 1.14 + assembled * .51;
-      alpha *= 1.0 - assembled * .23;
-    } else if (kind == 5.0) {
-      size *= 1.08 * reflectedStarStretch();
-    } else {
-      size *= 1.17;
+      size *= 1.43;
+      alpha *= .83;
     }
+    alpha *= 1.0 - smoothstep(.04, .66, uScatter);
   }
   gl_PointSize = clamp(size * (1.0 + energy * .24) * uView.w, 1.0, uMaxPoint);
   vColor = mix(aColor, vec3(1.0, .97, .81), energy * .42) * winterLight(view.xy, orbitDepth, uTime, amount);
@@ -270,8 +263,9 @@ void main() {
 const POINT_FRAGMENT = `
 precision highp float;
 precision highp int;
-${STAR_PROJECTION}
-uniform float uScatter;
+uniform float uMirrored;
+uniform float uLakeBank;
+uniform vec2 uTilt;
 in vec3 vColor;
 in float vAlpha;
 in float vFlare;
@@ -280,10 +274,11 @@ out vec4 color;
 
 void main() {
   vec2 p = gl_PointCoord * vec2(2.0, -2.0) + vec2(-1.0, 1.0);
-  if (vKind == 5 && uReflecting > .5) {
-    // Offset the star's local shear while leaving its center on the lake's diagonal.
-    float shear = min(.68, .64 * uStarProjection.z * uStarProjection.y / uStarProjection.x);
-    p.x = (p.x + shear * p.y) * reflectedStarStretch();
+  if (vKind == 5) {
+    float c = cos(uLakeBank);
+    float s = sin(uLakeBank);
+    p = vec2(c * p.x + s * p.y, -s * p.x + c * p.y);
+    if (uMirrored > .5) p.y = -p.y / uTilt.x;
   }
   float radius = length(p);
   float aura = pow(max(1.0 - radius, 0.0), 2.48);
@@ -297,10 +292,10 @@ void main() {
       * pow(max(1.0 - radius, 0.0), 2.12);
     float facet = .56 + .30 * sin(atan(p.x, p.y) * 4.7 + radius * 3.4);
     vec3 tint = mix(vec3(1.0, .63, .23), vec3(1.0, .95, .67), facet);
-    float glow = mix(aura * .42 + rays * .40, aura * .24 + rays * .16, uReflecting);
+    float glow = mix(aura * .42 + rays * .40, aura * .24 + rays * .16, uMirrored);
     color = vec4(tint, (star * .99 + glow) * vAlpha);
   } else {
-    float reflectedCanopy = uReflecting * (1.0 - uScatter) * float(vKind == 0);
+    float reflectedCanopy = uMirrored * float(vKind == 0);
     float core = 1.0 - smoothstep(.03, mix(.46, .54, reflectedCanopy), radius);
     float rays = max(exp(-abs(p.x) * 25.0), exp(-abs(p.y) * 25.0)) * aura * vFlare;
     color = vec4(vColor, (aura * .53 + core * .78 + rays * .62) * vAlpha);
@@ -322,7 +317,8 @@ void main() {
   vec4 center = projectTree(position);
   vec2 tangent = (projectTree(position + aDirection).xy - center.xy) * uViewport;
   vec2 normal = normalize(vec2(-tangent.y, tangent.x));
-  center.xy = interact(center.xy, aPath.x, .14 * uMotion, vEnergy);
+  vEnergy = 0.0;
+  if (uMirrored < .5) center.xy = interact(center.xy, aPath.x, .14 * uMotion, vEnergy);
   gl_Position = vec4(center.xy + normal * aPath.y * 3.25 / uViewport, -.44 * center.w, 1.0);
   vSide = aPath.y;
   vTravel = aPath.x;
@@ -374,12 +370,12 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
   const uniforms = {
     ...pointer.uniforms,
     uView: { value: new Vector4() }, uTurn: { value: new Vector2() },
-    uTreeX: { value: .445 },
+    uTreeX: { value: .48 },
+    uLakeBank: { value: 0 }, uMirrored: { value: 0 },
     uTilt: { value: new Vector2() }, uViewport: { value: new Vector2() },
     uBurst: { value: new Vector3() }, uTime: { value: 0 },
     uOrbitClock: { value: 0 }, uOrbitYaw: { value: 0 }, uScatter: { value: 0 },
     uMotion: { value: 1 }, uScale: { value: 1 }, uReveal: { value: 1 },
-    uReflecting: { value: 0 }, uStarProjection: { value: new Vector3(1, 1, 1) },
     uMaxPoint: { value: gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1] },
   };
   const material = (vertexShader, fragmentShader) => new RawShaderMaterial({
@@ -412,8 +408,8 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
   let height = 1;
   let scale = 1;
   let dpr = 1;
-  let foot = .664;
-  let treeX = .445;
+  let foot = .555;
+  let treeX = .48;
   let elapsed = 0;
   let lastFrame = 0;
   let frame = 0;
@@ -436,6 +432,14 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
   let burstAge = BURST_SECONDS;
   const canAnimate = () => !paused && !reducedMotion && !disposed && !contextLost;
 
+  function projectPass(frame, passScale, bank, mirrored, density) {
+    uniforms.uView.value.set(passScale * 2 / width, passScale * 2 / height, frame.center, density);
+    uniforms.uScale.value = Math.max(.55, Math.min(1.25, passScale / 98));
+    uniforms.uLakeBank.value = bank;
+    uniforms.uMirrored.value = Number(mirrored);
+    orbitGifts.update({ ...frame, scale: passScale, bank, mirrored });
+  }
+
   function draw() {
     if (disposed || contextLost) return;
     const angle = yaw + elapsed * .11;
@@ -443,14 +447,19 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
     const sin = Math.sin(angle);
     const tiltCos = Math.cos(pitch);
     const tiltSin = Math.sin(pitch);
-    // Pitch around the tree's contact with the lake instead of around its center.
-    const treeScale = tiltCos * scale / height;
-    const center = 1 - 2 * (foot + TREE_WATERLINE * treeScale);
+    const center = 1 - 2 * foot;
+    const treeHeight = TREE_TOP - TREE_WATERLINE;
+    const { eyeDistance } = mirrorProjectionDefaults;
+    const mirrorReach = treeHeight * tiltCos * eyeDistance / (eyeDistance + treeHeight * tiltSin);
+    const mirrorScale = Math.min(
+      SHARED_CAMERA ? scale : height * .09,
+      width * (.89 - treeX) / (mirrorReach * Math.max(.01, Math.abs(Math.sin(LAKE_VIEW.mirrorBank)))),
+      height * (.85 - foot) / (mirrorReach * Math.max(.01, Math.abs(Math.cos(LAKE_VIEW.mirrorBank)))),
+    );
     const progress = replayAge / REPLAY_SECONDS;
     const reveal = progress * progress * (3 - 2 * progress);
     const orbitTime = Math.max(0, elapsed - orbitEpoch);
     const orbitYaw = yaw - orbitStartYaw;
-    uniforms.uView.value.set(scale * 2 / width, scale * 2 / height, center, dpr);
     uniforms.uTreeX.value = treeX;
     uniforms.uTurn.value.set(cos, sin);
     uniforms.uTilt.value.set(tiltCos, tiltSin);
@@ -462,28 +471,22 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
     uniforms.uMotion.value = Number(!reducedMotion);
     uniforms.uBurst.value.set(burstX, burstY, burstAge);
     uniforms.uReveal.value = reveal;
-    uniforms.uScale.value = Math.max(.55, Math.min(1.25, scale / 98));
-    orbitGifts.update({
+    const frame = {
       time: elapsed, width, height, scatter, reducedMotion, yaw,
-      orbitTime, orbitYaw, scale, center, treeX, cos, sin, tiltCos, tiltSin, reveal,
-    });
+      orbitTime, orbitYaw, center, treeX, cos, sin, tiltCos, tiltSin, reveal,
+    };
 
-    const treeSpan = (TREE_TOP - TREE_WATERLINE) * treeScale;
-    const sampled = environment.update(elapsed, foot, treeSpan, scatter, camera, treeX);
+    const sampled = environment.update(elapsed, foot, scatter, camera, treeX);
     if (sampled || !canAnimate()) {
       camera.layers.disable(0);
       const reflection = environment.reflection;
-      const { widthScale, depthScale, slope } = environment.reflectionTransform;
-      uniforms.uView.value.w = reflection.width / width;
-      uniforms.uReflecting.value = 1;
-      uniforms.uStarProjection.value.set(widthScale, depthScale, slope);
+      projectPass(frame, mirrorScale, LAKE_VIEW.mirrorBank, true, reflection.width / width);
       renderer.setRenderTarget(reflection);
       renderer.render(scene, camera);
       renderer.setRenderTarget(null);
-      uniforms.uReflecting.value = 0;
-      uniforms.uView.value.w = dpr;
       camera.layers.enable(0);
     }
+    projectPass(frame, SHARED_CAMERA ? mirrorScale : scale, LAKE_VIEW.sourceBank, false, dpr);
     renderer.render(scene, camera);
   }
 
@@ -527,12 +530,12 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
     renderer.setSize(width, height, false);
     environment.resize(width, height);
     const aspect = width / height;
-    const portrait = Math.min(1, Math.max(0, (.83 - aspect) / .17));
-    scale = Math.min(height * (.101 + .008 * portrait), width * (.165 + .012 * portrait));
-    const restingCenter = .133 - .029 * portrait;
-    const restingScale = Math.cos(RESTING_PITCH) * scale / height;
-    foot = Math.max(.664, (1 - restingCenter) * .5 - TREE_WATERLINE * restingScale);
-    treeX = .445 - .005 * Math.min(1, Math.max(0, (aspect - .77) / .80));
+    const portrait = Math.min(1, Math.max(0, (.89 - aspect) / .35));
+    const treeScale = SHARED_CAMERA && LAKE_VIEW.sourceBank > .01
+      ? mirrorProjectionDefaults.scale : .069 + .003 * portrait;
+    scale = Math.min(height * treeScale, width * .163);
+    foot = .555 + .007 * portrait;
+    treeX = .48 - .06 * portrait;
     if (giftLayoutReady) stageGifts();
     draw();
   }

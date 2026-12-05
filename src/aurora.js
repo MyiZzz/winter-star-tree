@@ -1,11 +1,12 @@
+import { study } from './mirror-study.js';
 import {
   BufferGeometry, CanvasTexture, Float32BufferAttribute, GLSL3, Mesh,
-  NoBlending, RawShaderMaterial, Scene, Vector4, WebGLRenderTarget,
+  NoBlending, RawShaderMaterial, Scene, WebGLRenderTarget,
 } from 'three';
 import { lakeSurfaceSource } from './lake-surface.js';
+import { horizonRatio as shore } from './landscape.js';
 
 const skyDepth = 0.49;
-const shore = 0.655;
 const sampleRate = 30;
 
 const vertexShader = `
@@ -87,9 +88,7 @@ uniform sampler2D uLand;
 uniform sampler2D uReflection;
 uniform float uTime;
 uniform float uFoot;
-uniform float uTreeSpan;
 uniform float uTreeX;
-uniform vec4 uReflectionProjection; // width, drop, rightward reach, perspective
 uniform float uScatter;
 uniform float uAspect;
 out vec4 color;
@@ -109,7 +108,12 @@ vec3 reflectedTree(vec2 uv) {
 ${lakeSurfaceSource}
 
 void main() {
-  vec2 uv = vUv;
+  float cameraBank = ${study.shoreBank.toFixed(8)};
+  float c = cos(cameraBank);
+  float s = sin(cameraBank);
+  vec2 at = vec2((vUv.x - uTreeX) * uAspect, vUv.y - uFoot);
+  vec2 level = mat2(c, s, -s, c) * at;
+  vec2 uv = vec2(uTreeX + level.x / uAspect, uFoot + level.y);
   vec3 base = landscape(uv);
   if (uv.y < ${shore}) {
     color = vec4(base + sky(uv), 1.0);
@@ -119,52 +123,36 @@ void main() {
   float depth = uv.y - ${shore};
   vec2 lake = vec2((uv.x - .5) * uAspect, depth);
   vec4 flow = lakeSurface(lake, uTime);
-  float nearWater = smoothstep(.012, .29, depth);
-  float bank = smoothstep(0.0, .035, depth);
-  vec2 warp = flow.xy * mix(vec2(.0025, .0014), vec2(.024, .0075), nearWater) * bank;
-  float stride = (.0015 + depth * .045) / max(uAspect, .66);
-  vec2 mirror = vec2(uv.x + warp.x / uAspect, ${shore} - depth * 1.68 + warp.y);
-  vec2 blur = vec2(stride * 1.52, .0025 + stride * .64);
-  vec3 reflected = landscape(mirror) * .54 + (landscape(mirror + blur) + landscape(mirror - blur)) * .23;
-  vec3 glow = sky(mirror) * .50 + (sky(mirror + blur * 2.1) + sky(mirror - blur * 2.1)) * .25;
-  float mirrorStrength = mix(.51, .21, nearWater);
-  vec3 water = mix(base, reflected * vec3(.64, .91, 1.04), mirrorStrength);
-  water += glow * (.65 + flow.y * .13) * vec3(.73, .96, 1.0);
+  float nearWater = smoothstep(.025, .41, depth);
+  float bank = smoothstep(0.0, .041, depth);
+  vec2 warp = flow.xy * mix(vec2(.0026, .0015), vec2(.027, .0085), nearWater) * bank;
+  float stride = (.0014 + depth * .029) / max(uAspect, .64);
+  vec2 mirror = vec2(uv.x + warp.x / uAspect, ${shore} - depth * 1.43 + warp.y);
+  vec2 blur = vec2(stride * 1.40, .0021 + stride * .55);
+  vec3 reflected = landscape(mirror) * .57 + (landscape(mirror + blur) + landscape(mirror - blur)) * .215;
+  vec3 glow = sky(mirror) * .52 + (sky(mirror + blur * 1.8) + sky(mirror - blur * 1.8)) * .24;
+  float mirrorStrength = mix(.52, .18, nearWater);
+  vec3 water = mix(base, reflected * vec3(.64, .90, 1.04), mirrorStrength);
+  water += glow * (.64 + flow.y * .14) * vec3(.71, .93, 1.0);
 
-  float shelf = exp(-depth * 112.0) * (.026 + .030 * sin(uv.x * 22.0 + uTime * .23));
-  float waveLight = bank * mix(.44, 1.08, nearWater);
-  water += vec3(.096, .235, .279) * (shelf + waveLight * (flow.z * .43 + flow.w * .86));
+  float shelf = exp(-depth * 126.0) * (.025 + .029 * sin(uv.x * 22.0 + uTime * .23));
+  float waveLight = bank * mix(.42, 1.12, nearWater);
+  water += vec3(.095, .232, .272) * (shelf + waveLight * (flow.z * .43 + flow.w * .92));
 
-  vec2 offset = vec2((uv.x - uTreeX) * uAspect, uv.y - uFoot);
-  float drop = uReflectionProjection.y;
-  float slope = uReflectionProjection.z / drop;
-  float along = offset.y / drop;
-  float across = offset.x - offset.y * slope;
-  if (along > 0.0 && along < 1.105 && abs(across) < .54 * uAspect * uReflectionProjection.x) {
-    // Invert the perspective divide for the actual tree texture. Its base stays at the contact point.
-    float perspective = uReflectionProjection.w;
-    float distance = along / (1.0 + perspective * (1.0 - along));
-    float narrowing = 1.0 + perspective * distance;
-    float width = uReflectionProjection.x / narrowing;
-    float depthScale = drop * (1.0 + perspective) / (uTreeSpan * narrowing * narrowing);
-    vec2 treeMirror = vec2(uTreeX + across / (uAspect * width), uFoot - distance * uTreeSpan);
-    float tip = (1.0 - smoothstep(.030, .10, abs(along - 1.0)))
-      * (1.0 - smoothstep(.013, .047, abs(across)));
-    float waveCut = mix(.30 + .43 * flow.z, .17, tip);
-    vec2 bend = vec2((warp.x - slope * warp.y) / (uAspect * width), -warp.y / depthScale);
-    treeMirror += bend * waveCut;
-    vec2 treeBlur = vec2((.0009 + .007 * flow.z) / uAspect, .0012 + .0018 * along)
-      * mix(1.0, .33, tip);
-    vec3 tree = reflectedTree(treeMirror) * .72
-      + (reflectedTree(treeMirror + treeBlur) + reflectedTree(treeMirror - treeBlur)) * .14;
-    float fade = smoothstep(0.0, .21, along) * (1.0 - smoothstep(1.037, 1.105, along));
-    float shimmer = .95 + .16 * flow.y + .13 * flow.z + .11 * tip;
-    float strength = 1.0 - .45 * smoothstep(.12, 1.0, uScatter);
-    water += tree * fade * exp2(-.29 * along) * shimmer * strength * vec3(.83, .97, 1.0);
-  }
-  float contact = exp2(-dot(offset * vec2(33.0, 225.0), offset * vec2(33.0, 225.0)));
-  water += vec3(.042, .066, .069) * contact * (1.0 - smoothstep(.02, .35, uScatter));
-  water *= 1.0 - .21 * smoothstep(.20, .351, depth);
+  vec2 contact = vec2((vUv.x - uTreeX) * uAspect, vUv.y - uFoot);
+  // The render target already contains the projected mirror geometry. The water only refracts it.
+  float nearContact = exp2(-dot(contact * vec2(31.0, 225.0), contact * vec2(31.0, 225.0)));
+  vec2 rippleOffset = vec2(warp.x / uAspect, warp.y) * mix(.48, .66, flow.w) * (1.0 - .71 * nearContact);
+  vec2 treeRay = vUv + rippleOffset;
+  vec2 spread = vec2((.0013 + .0047 * flow.w) / uAspect, .0007 + .0011 * nearWater);
+  vec3 tree = reflectedTree(treeRay) * .72
+    + (reflectedTree(treeRay + spread) + reflectedTree(treeRay - spread)) * .14;
+  float reflectionStrength = .80 * (1.0 - .51 * smoothstep(.08, 1.0, uScatter));
+  float distanceToFoot = length(contact);
+  float shimmer = .97 + .15 * flow.y + .17 * flow.w;
+  water += tree * reflectionStrength * exp2(-.47 * distanceToFoot) * shimmer * vec3(.79, .94, 1.0) * bank;
+  water += vec3(.058, .080, .083) * nearContact * (1.0 - smoothstep(.02, .32, uScatter));
+  water *= 1.0 - .21 * smoothstep(.24, .48, depth);
   color = vec4(water, 1.0);
 }`;
 
@@ -178,9 +166,8 @@ export function createEnvironment(renderer, landscapeCanvas) {
   const reflection = new WebGLRenderTarget(1, 1);
   const skyUniforms = { uTime: { value: 0 }, uAspect: { value: 1 } };
   const uniforms = {
-    uTime: { value: 0 }, uFoot: { value: .77 }, uTreeSpan: { value: .62 }, uAspect: { value: 1 },
+    uTime: { value: 0 }, uFoot: { value: .555 }, uAspect: { value: 1 },
     uScatter: { value: 0 }, uTreeX: { value: .44 },
-    uReflectionProjection: { value: new Vector4(.78, .18, .28, .35) },
     uSky: { value: sky.texture }, uLand: { value: landscape },
     uReflection: { value: reflection.texture },
   };
@@ -200,12 +187,10 @@ export function createEnvironment(renderer, landscapeCanvas) {
   skyScene.add(skyMesh);
   const backdrop = screen(compositeSource, uniforms);
   let sampledFrame = -1;
-  const reflectionTransform = { widthScale: .65, depthScale: .25, slope: 1 };
 
   return {
     backdrop,
     reflection,
-    reflectionTransform,
     resize(width, height) {
       landscape.needsUpdate = true;
       const aspect = width / height;
@@ -216,24 +201,11 @@ export function createEnvironment(renderer, landscapeCanvas) {
       reflection.setSize(Math.ceil(width * reflectionScale), Math.ceil(height * reflectionScale));
       sampledFrame = -1;
     },
-    update(time, foot, treeSpan, scatter, skyCamera, treeX) {
+    update(time, foot, scatter, skyCamera, treeX) {
       uniforms.uTime.value = time;
       uniforms.uFoot.value = foot;
-      uniforms.uTreeSpan.value = treeSpan;
       uniforms.uScatter.value = scatter;
       uniforms.uTreeX.value = treeX;
-      const aspect = uniforms.uAspect.value;
-      const wide = Math.max(0, Math.min(1, (aspect - .55) / .66));
-      const rightRoom = (.90 - treeX) * aspect;
-      const drop = Math.min(Math.max(.075, .855 + .016 * wide - foot), .215, rightRoom);
-      const side = Math.min(.425, aspect * .276, rightRoom);
-      const right = drop + Math.max(0, side - drop) * wide;
-      const perspective = .21 + .22 * wide;
-      const width = .71 + .14 * wide;
-      reflectionTransform.widthScale = width / (1 + perspective);
-      reflectionTransform.depthScale = drop / (treeSpan * (1 + perspective));
-      reflectionTransform.slope = right / drop;
-      uniforms.uReflectionProjection.value.set(width, drop, right, perspective);
       const sample = Math.floor(time * sampleRate);
       if (sample === sampledFrame) return false;
       sampledFrame = sample;

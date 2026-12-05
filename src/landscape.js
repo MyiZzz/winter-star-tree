@@ -1,7 +1,7 @@
 import { drawMountains } from './mountains.js';
 
 const tau = Math.PI * 2;
-const horizonRatio = 0.655;
+export const horizonRatio = .512;
 
 function seededRandom(seed) {
   return () => {
