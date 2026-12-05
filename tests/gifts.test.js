@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createGifts } from '../src/gifts.js';
 
-test('五种礼物点击即出现，停稳后保留画面，收起才清空', (t) => {
+test('分层礼物按屏幕尺寸排布，停稳后保留画面，收起才清空', (t) => {
   const frames = new Map();
   let nextFrame = 0;
   let painted = 0;
+  const tiles = new Set();
+  let viewport = { width: 760, height: 660 };
   const gradient = { addColorStop() {} };
   const context = (drawImage = () => {}, clearRect = () => {}) => new Proxy({
     createLinearGradient: () => gradient,
@@ -32,15 +34,25 @@ test('五种礼物点击即出现，停稳后保留画面，收起才清空', (t
     render(now);
   }
 
+  function clear() {
+    painted = 0;
+    tiles.clear();
+  }
+
   const gifts = createGifts({
-    getContext: () => context(() => { painted++; }, () => { painted = 0; }),
-    getBoundingClientRect: () => ({ width: 700, height: 480 }),
+    getContext: () => context((...args) => {
+      painted++;
+      if (args.length === 9) tiles.add(`${args[1]}:${args[2]}`);
+    }, clear),
+    getBoundingClientRect: () => viewport,
+    set width(value) { clear(); },
+    set height(value) { clear(); },
   });
   gifts.resize();
   assert.equal(frames.size, 0);
   gifts.launch(350, 180);
   assert.equal(frames.size, 1);
-  assert.equal(painted, 10);
+  assert.ok(tiles.size >= 6);
   gifts.setPaused(true);
   assert.equal(frames.size, 0);
   gifts.setPaused(false);
@@ -48,16 +60,23 @@ test('五种礼物点击即出现，停稳后保留画面，收起才清空', (t
   advance(20);
   advance(1250);
   assert.equal(frames.size, 0);
-  assert.equal(painted, 5);
+  assert.equal(painted, 42);
+  assert.equal(tiles.size, 21);
   gifts.dismiss();
   advance(1300);
   advance(1750);
   assert.equal(frames.size, 0);
   assert.equal(painted, 0);
   gifts.setReducedMotion(true);
-  gifts.launch(350, 180);
+  viewport = { width: 390, height: 844 };
+  gifts.resize();
+  gifts.launch(12, 360);
   assert.equal(frames.size, 0);
-  assert.equal(painted, 5);
+  assert.equal(painted, 28);
+  assert.equal(tiles.size, 21);
+  viewport = { width: 320, height: 760 };
+  gifts.resize();
+  assert.equal(painted, 24);
   gifts.dismiss();
   assert.equal(frames.size, 0);
   assert.equal(painted, 0);
