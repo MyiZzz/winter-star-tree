@@ -19,6 +19,8 @@ const ICE = [0.65, 0.88, 1];
 const SILVER = [0.94, 1, 0.98];
 const BURST_SECONDS = 0.36;
 const REPLAY_SECONDS = 4.8;
+const TREE_TOP = 3.06;
+const TREE_WATERLINE = -2.68;
 
 function mixColor(start, end, amount) {
   return start.map((channel, index) => channel + (end[index] - channel) * amount);
@@ -125,7 +127,7 @@ function particleData(compact) {
       1.1 + 4.2 * light ** 5, 0.12 + light * 0.37, 4);
   }
 
-  push([0, 3.06, 0], CHAMPAGNE, 1, 1, 5);
+  push([0, TREE_TOP, 0], CHAMPAGNE, 1, 1, 5);
   return new Float32Array(particles);
 }
 
@@ -173,6 +175,7 @@ in vec3 aStyle;
 in vec3 aColor;
 uniform float uScale;
 uniform float uMaxPoint;
+uniform float uReflecting;
 ${PROJECTION}
 out vec3 vColor;
 out float vAlpha;
@@ -182,6 +185,12 @@ flat out int vKind;
 void main() {
   float phase = aOrbit.z;
   float kind = aStyle.z;
+  if (uReflecting > .5 && (kind == 3.0 || kind == 4.0)) {
+    // Surface rings and airborne snow are outside the reflected subject.
+    gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+    gl_PointSize = 1.0;
+    return;
+  }
   float wave = sin(uTime * 1.55 + phase * 6.2831 + position.y * 2.0);
   vec3 treePosition = position;
   treePosition.xz *= 1.0 + wave * .012 * float(kind < 3.0);
@@ -230,7 +239,7 @@ void main() {
   float energy;
   view.xy = interact(view.xy, phase, influence * uMotion, energy);
   gl_Position = vec4(view.xy, -.44 * orbitDepth, 1.0);
-  gl_PointSize = clamp(size * (1.0 + energy * .24) * uView.w, 1.0, uMaxPoint);
+  gl_PointSize = clamp(size * (1.0 + energy * .24 + uReflecting * .17) * uView.w, 1.0, uMaxPoint);
   vColor = mix(aColor, vec3(1.0, .97, .81), energy * .42) * winterLight(view.xy, orbitDepth, uTime, amount);
   vAlpha = min(1.0, alpha * (1.0 + energy * .65));
   vFlare = smoothstep(5.5, 10.1, aStyle.x) * (1.0 - .62 * amount);
@@ -340,6 +349,7 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
     uBurst: { value: new Vector3() }, uTime: { value: 0 },
     uOrbitClock: { value: 0 }, uOrbitYaw: { value: 0 }, uScatter: { value: 0 },
     uMotion: { value: 1 }, uScale: { value: 1 }, uReveal: { value: 1 },
+    uReflecting: { value: 0 },
     uMaxPoint: { value: gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1] },
   };
   const material = (vertexShader, fragmentShader) => new RawShaderMaterial({
@@ -423,15 +433,19 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
       orbitTime, orbitYaw, scale, center, cos, sin, tiltCos, tiltSin, reveal,
     });
 
-    const foot = .5 - center * .5 + 2.68 * tiltCos * scale / height;
-    const sampled = environment.update(elapsed, foot, camera);
+    const treeScale = tiltCos * scale / height;
+    const foot = .5 - center * .5 - TREE_WATERLINE * treeScale;
+    const treeSpan = (TREE_TOP - TREE_WATERLINE) * treeScale;
+    const sampled = environment.update(elapsed, foot, treeSpan, scatter, camera);
     if (sampled || !canAnimate()) {
       camera.layers.disable(0);
       const reflection = environment.reflection;
       uniforms.uView.value.w = reflection.width / width;
+      uniforms.uReflecting.value = 1;
       renderer.setRenderTarget(reflection);
       renderer.render(scene, camera);
       renderer.setRenderTarget(null);
+      uniforms.uReflecting.value = 0;
       uniforms.uView.value.w = dpr;
       camera.layers.enable(0);
     }

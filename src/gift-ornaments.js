@@ -32,20 +32,20 @@ function snowflake(ctx) {
 }
 
 function musicBox(ctx) {
-  const navy = gradient(ctx, ['#487a93', '#173952', '#081a2e'], 19, 25, 74, 89);
-  const brass = gradient(ctx, ['#fff5c5', '#d4a557', '#715127', '#eabd72'], 24, 27, 76, 83);
-  fill(ctx, 'M18 25L50 9Q54 7 59 8L86 15L89 42L49 59L16 46Z', navy, '#f0ca7f', 1.8);
+  const navy = gradient(ctx, ['#527789', '#234559', '#101f32'], 19, 25, 74, 89);
+  const brass = gradient(ctx, ['#f1dfa8', '#b38a51', '#6d5439', '#c69d63'], 24, 27, 76, 83);
+  fill(ctx, 'M18 25L50 9Q54 7 59 8L86 15L89 42L49 59L16 46Z', navy, '#bba476', 1.25);
   fill(ctx, 'M21 28L54 13L81 19L83 39L49 53L22 43Z',
-    gradient(ctx, ['#395d7c', '#172c46', '#30556b'], 27, 16, 75, 46), '#cfa763', 1.2);
-  stroke(ctx, 'M27 33L54 19L76 24M27 40L49 47L76 35', '#cba9789e', 1.1);
-  fill(ctx, 'M51 24L54 30L62 31L56 35L55 41L50 37L44 39L46 33L42 29L49 29Z', '#efd28e');
-  fill(ctx, 'M12 53L48 38L90 49L88 76L55 91L11 77Z', navy, '#d9aa68', 1.9);
+    gradient(ctx, ['#44657a', '#1b3549', '#315567'], 27, 16, 75, 46), '#a99067', 0.85);
+  stroke(ctx, 'M27 33L54 19L76 24M27 40L49 47L76 35', '#b9a47795', 0.8);
+  fill(ctx, 'M51 24L54 30L62 31L56 35L55 41L50 37L44 39L46 33L42 29L49 29Z', '#d8bd84');
+  fill(ctx, 'M12 53L48 38L90 49L88 76L55 91L11 77Z', navy, '#a78a61', 1.35);
   fill(ctx, 'M55 65L90 49L88 76L55 91Z', gradient(ctx, ['#274862', '#071829'], 63, 47, 83, 85), '#906336', 1.1);
-  fill(ctx, 'M12 53L48 38L90 49L55 66Z', brass, '#ffe3a4', 1.5);
+  fill(ctx, 'M12 53L48 38L90 49L55 66Z', brass, '#e1c995', 1.1);
   fill(ctx, 'M21 53L48 42L80 50L55 62Z', '#25384a', '#78592e', 1.3);
   fill(ctx, 'M31 51L53 45Q59 43 62 49L60 54L39 59Q31 59 31 51Z', brass, '#f4db9a', 1.3);
   stroke(ctx, 'M37 49L41 58M43 47L47 56M50 46L53 55M56 45L59 53M66 51L72 49', '#674925', 1.45);
-  stroke(ctx, 'M15 70L54 83L85 70M15 60L54 72L85 57', '#d8b16e', 1.6);
+  stroke(ctx, 'M15 70L54 83L85 70M15 60L54 72L85 57', '#b6a082', 1.05);
   fill(ctx, 'M34 72A5 4 0 1 0 44 72A5 4 0 1 0 34 72Z', brass, '#f1d088', 1);
   stroke(ctx, 'M39 71L39 80L45 82L45 77', '#f9d68d', 2.5);
 }

@@ -41,6 +41,13 @@ const vec2 corners[6] = vec2[6](
   vec2(-.5, -.5), vec2(.5, -.5), vec2(-.5, .5),
   vec2(-.5, .5), vec2(.5, -.5), vec2(.5, .5)
 );
+// Relief follows the atlas order. Illustrated boxes already show their own sides.
+const float thicknesses[21] = float[21](
+  .093, .070, .103, .052, .047,
+  .093, .093, .093, .093,
+  .107, .084, .056, .045, .044, .069,
+  .039, .062, .076, .041, .045, .092
+);
 
 vec3 giftPosition(vec4 tree, vec3 orbit, float phase, float amount) {
   vec2 pad = aStyle.x * .91 / uViewport;
@@ -112,24 +119,23 @@ void main() {
     surface = mix(edge.xy, edge.zw, corner.x + .5);
     vec2 direction = normalize(edge.zw - edge.xy);
     inner = vec2(-direction.y, direction.x);
-    textureUV = clamp(surface + inner * .022, 0.0, 1.0);
+    textureUV = clamp(surface + inner * .034, 0.0, 1.0);
     face = corner.y + .5;
   }
   vec3 orbit = starOrbit(aOrbit.xy, aOrbit.z, uClock.y, uClock.z);
   vec3 center = giftPosition(tree, orbit, seed, amount);
-  float treeSize = min(aStyle.x * .64, uTreeView.y * uViewport.y * .225) * tree.z;
-  float size = mix(treeSize, aStyle.x * (1.0 + orbit.z * .27), amount);
+  float treeSize = min(aStyle.x * .68, uTreeView.y * uViewport.y * .218) * tree.z;
+  float sizeLimit = min(uViewport.x * .16, uViewport.y * .115);
+  float size = mix(treeSize, min(sizeLimit, aStyle.x * (1.0 + orbit.z * .16)), amount);
 
-  bool parcel = aOrbit.w == 0.0 || (aOrbit.w >= 5.0 && aOrbit.w <= 8.0);
-  float thickness = parcel ? .32 : (layer < .5 ? .195 : .155);
-  float relief = (face - .5) * thickness;
-  float freeYaw = .57 * sin(phase + uClock.y * .78) + .38 * sin(phase * .48 + uPose.x * .8);
-  float localYaw = mix(sin(phase * .33 + atan(uTreeAxes.y, uTreeAxes.x)) * .49, freeYaw, amount);
-  float localPitch = (.29 * sin(phase * 1.23 - uClock.y * .83) + orbit.z * .16)
+  float relief = (face - .5) * thicknesses[int(aOrbit.w)];
+  float freeYaw = .26 * sin(phase + uClock.y * .57) + .16 * sin(phase * .48 + uPose.x * .63);
+  float localYaw = mix(sin(phase * .33 + atan(uTreeAxes.y, uTreeAxes.x)) * .33, freeYaw, amount);
+  float localPitch = (.12 * sin(phase * 1.23 - uClock.y * .66) + orbit.z * .076)
     * mix(.73, 1.0, uPose.z);
-  float roll = aStyle.y + (.12 * sin(phase + uClock.y * 1.07) + orbit.z * .13) * uPose.z;
-  roll += sin(amount * 3.14159265) * aStyle.y * .8 * uPose.z;
-  float taper = mix(.92, 1.0, face);
+  float roll = aStyle.y + (.058 * sin(phase + uClock.y * .79) + orbit.z * .045) * uPose.z;
+  roll += sin(amount * 3.14159265) * aStyle.y * .50 * uPose.z;
+  float taper = mix(.98, 1.0, face);
   vec2 planePoint = (surface - .5) * vec2(1.0, -1.0);
   vec3 local = rotateGift(vec3(planePoint * taper, relief), localYaw, localPitch, roll) * size;
 
@@ -137,14 +143,14 @@ void main() {
   vec2 tileOrigin = vec2(mod(tile, float(${ATLAS_COLUMNS})), floor(tile / float(${ATLAS_COLUMNS}))) * float(${TILE_SIZE});
   vUV = (tileOrigin + vec2(1.35) + textureUV * float(${TILE_SIZE - 3})) / uAtlasSize;
   vFace = wall ? 2.0 : face;
-  vDepthLight = mix(.69, 1.13, clamp(center.z * .52 + .49, .0, 1.0))
-    * (.89 + .11 * cos(localYaw - .29) * cos(localPitch + .41));
+  vDepthLight = mix(.81, 1.05, clamp(center.z * .52 + .49, .0, 1.0))
+    * (.94 + .06 * cos(localYaw - .29) * cos(localPitch + .41));
   if (wall) {
     vec3 normal = rotateGift(vec3(-inner.x, inner.y, 0.0), localYaw, localPitch, roll);
-    vDepthLight *= .57 + max(0.0, dot(normal, vec3(-.61, .68, .36))) * .31;
+    vDepthLight *= .64 + max(0.0, dot(normal, vec3(-.61, .68, .36))) * .24;
   }
   vOpacity = mix(.97, aStyle.z, amount) * presence;
-  vSceneLight = winterLight(center.xy, center.z, uClock.x, amount);
+  vSceneLight = mix(winterLight(center.xy, center.z, uClock.x, amount), vec3(.88, .96, 1.02), .36);
   gl_Position = vec4(center.xy + local.xy * 2.0 / uViewport,
     -center.z * .44 - local.z * 1.5 / uViewport.y, 1.0);
 }
@@ -180,9 +186,10 @@ void main() {
   bool wall = vFace > 1.5;
   bool front = vFace > .99;
   if (!wall && art.a < .34) discard;
-  vec3 surface = art.rgb;
-  if (wall) surface = mix(vec3(.41, .27, .16), surface, smoothstep(.11, .45, art.a));
-  else if (!front) surface *= .64;
+  float luminance = dot(art.rgb, vec3(.2126, .7152, .0722));
+  vec3 surface = mix(art.rgb, vec3(luminance), wall ? .32 : .09);
+  if (wall) surface = mix(vec3(.10, .14, .17), surface, smoothstep(.21, .67, art.a));
+  else if (!front) surface *= .76;
   color = vec4(surface * vDepthLight * vSceneLight, (wall ? 1.0 : art.a) * vOpacity);
 }
 `;
@@ -250,7 +257,7 @@ function outlineTexture(atlas) {
   return { data, width, height: tiles };
 }
 
-function packItems(width, height, items) {
+function packItems(height, items) {
   const fixed = [];
   const interior = [];
   const attachedTypes = new Set();
@@ -266,22 +273,11 @@ function packItems(width, height, items) {
   const ordered = [...fixed, ...interior];
   const data = new Float32Array(ordered.length * 12);
   ordered.forEach(({ item, anchor }, index) => {
-    const screenX = item.endX * 2 / width - 1;
     const screenY = 1 - item.endY * 2 / height;
-    const lane = Math.max(-.9, Math.min(.9, (screenY - .061) * .98 + (.9 - item.layer) * .07));
-    let seedX = screenX / .952;
-    let seedY = -(screenY - .061 - lane * .292 - seedX * .093) / .628;
-    // Invert the orbital projection at the opening frame to preserve the staggered gift layout.
-    for (let iteration = 0; iteration < 3; iteration++) {
-      const perspective = 1 + .13 * (seedY * .92 + lane * .078);
-      seedX = screenX / (.952 * perspective);
-      seedY = -((screenY - .061) / perspective - lane * .292 - seedX * .093) / .628;
-    }
-    const edge = Math.max(1, Math.hypot(seedX, seedY) / .96);
     const [t, angle] = anchor ?? [Math.max(.12, Math.min(.75, .37 + screenY * .64)), index * 2.39996];
     const radius = 2.22 * (1 - t) ** .87 * (anchor ? .92 : .39 + .38 * ((index * .618) % 1));
     data.set([
-      seedX / edge, seedY / edge, lane, item.type,
+      ...item.orbit, item.type,
       item.size, item.tilt, item.opacity, item.layer,
       Math.cos(angle) * radius, t * 5.34 - 2.50, Math.sin(angle) * radius, Number(Boolean(anchor)),
     ], index * 12);
@@ -355,7 +351,7 @@ export function createOrbitGifts() {
 
   return {
     group,
-    setLayout({ width, height, atlas, items }) {
+    setLayout({ height, atlas, items }) {
       if (disposed || !items.length) return;
       const atlasChanged = atlasImage !== atlas;
       if (atlasChanged) {
@@ -372,7 +368,7 @@ export function createOrbitGifts() {
         atlasImage = atlas;
         vertexCount = (outline.width + 2) * 6;
       }
-      const layout = packItems(width, height, items);
+      const layout = packItems(height, items);
       count = items.length;
       ornamentCount = layout.ornamentCount;
       if (atlasChanged || buffer?.array.length !== layout.data.length) {

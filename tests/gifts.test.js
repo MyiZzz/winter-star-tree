@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createGifts } from '../src/gifts.js';
+import { createGifts, placeGifts } from '../src/gifts.js';
 
 test('分层礼物按屏幕尺寸排布，停稳后保留画面，收起才清空', (t) => {
   const frames = new Map();
@@ -81,4 +81,20 @@ test('分层礼物按屏幕尺寸排布，停稳后保留画面，收起才清�
   assert.equal(frames.size, 0);
   assert.equal(painted, 0);
   gifts.dispose();
+});
+
+test('前景礼物留出间距，各尺寸保留礼物种类和数量', () => {
+  for (const [width, height, count, maxSize] of [[1440, 900, 42, 90], [390, 844, 28, 58], [320, 740, 24, 48]]) {
+    const gifts = placeGifts(width, height, { x: .5, y: .47, side: 1 });
+    assert.equal(gifts.length, count);
+    assert.equal(new Set(gifts.map(gift => gift.type)).size, 21);
+    const front = gifts.filter(gift => gift.layer === 0);
+    for (const [index, gift] of front.entries()) {
+      assert.ok(gift.size <= maxSize);
+      for (const other of front.slice(index + 1)) {
+        const distance = Math.hypot(gift.endX - other.endX, gift.endY - other.endY);
+        assert.ok(distance > (gift.size + other.size) * .5);
+      }
+    }
+  }
 });

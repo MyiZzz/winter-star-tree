@@ -10,20 +10,58 @@ const retreatSeconds = 0.43;
 const tau = Math.PI * 2;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
-// The six larger gifts anchor the composition before the two smaller layers fill it in.
+// Give the six foreground pieces room to turn before placing the smaller ornaments.
 const anchors = [
-  [0, 0.49, -0.40, 1.12, 0.13],   // cranberry parcel
-  [9, -0.55, 0.30, 1.05, -0.13],  // snow globe
-  [16, 0.48, 0.49, 0.99, -0.09],  // music box
-  [10, -0.50, -0.51, 0.89, -0.10], // brass lantern
-  [2, 0.05, -0.70, 0.86, 0.13],   // mint bauble
-  [12, 0.71, 0.07, 0.82, 0.16],   // stocking
+  [0, 0.53, -0.39, 1, 0.08],      // cranberry parcel
+  [9, -0.57, 0.32, 0.97, -0.09],  // snow globe
+  [16, 0.31, 0.54, 0.93, -0.07],  // music box
+  [10, -0.55, -0.47, 0.88, -0.07], // brass lantern
+  [2, -0.04, -0.72, 0.91, 0.08],  // mint bauble
+  [12, 0.70, 0.09, 0.87, 0.10],   // stocking
 ];
 const middleTypes = [11, 13, 14, 15, 17, 18, 19, 20, 1, 3, 7, 4, 5, 6];
 const distantTypes = [4, 5, 6, 7, 8, 15, 20, 13, 1, 3, 19, 2, 7, 18, 15, 17, 5, 11, 8, 19, 0, 14];
+const orbitSamples = [0, 3.8, 7.6, 11.4, 15.2, 19];
+const depthScale = 0.16;
 
 function randomFrom(seed) {
   return () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+}
+
+function giftOrbitSeed(width, height, x, y, layer) {
+  const screenX = x * 2 / width - 1;
+  const screenY = 1 - y * 2 / height;
+  const lane = clamp((screenY - 0.061) * 0.98 + (0.9 - layer) * 0.07, -0.9, 0.9);
+  let seedX = screenX / 0.952;
+  let seedY = -(screenY - 0.061 - lane * 0.292 - seedX * 0.093) / 0.628;
+  for (let step = 0; step < 3; step++) {
+    const perspective = 1 + 0.13 * (seedY * 0.92 + lane * 0.078);
+    seedX = screenX / (0.952 * perspective);
+    seedY = -((screenY - 0.061) / perspective - lane * 0.292 - seedX * 0.093) / 0.628;
+  }
+  const edge = Math.max(1, Math.hypot(seedX, seedY) / 0.96);
+  return [seedX / edge, seedY / edge, lane];
+}
+
+function orbitPoses([seedX, seedY, lane], size, width, height) {
+  // Sample the shader's orbital projection once at layout time. Keep the foreground
+  // readable as the view changes and keep the frame path free of placement work.
+  const speed = 0.305 - 0.085 * Math.hypot(seedX, seedY) + 0.021 * lane;
+  const xPad = size * 0.91 / width;
+  const yPad = size * 0.91 / height;
+  const sizeLimit = Math.min(width * 0.16, height * 0.115);
+  return orbitSamples.map((time) => {
+    const c = Math.cos(time * speed);
+    const s = Math.sin(time * speed);
+    const x = seedX * c - seedY * s;
+    const y = seedX * s + seedY * c;
+    const depth = y * 0.92 + lane * 0.078;
+    const perspective = 1 + 0.13 * depth;
+    const clipX = clamp(x * 0.952 * perspective, -1 + xPad, 1 - xPad);
+    const clipY = clamp((-y * 0.628 + lane * 0.292 + x * 0.093) * perspective + 0.061,
+      -0.64 + yPad * 0.38, 1 - yPad);
+    return [(clipX + 1) * width / 2, (1 - clipY) * height / 2, Math.min(sizeLimit, size * (1 + depthScale * depth))];
+  });
 }
 
 function fillTile(ctx, index) {
@@ -39,9 +77,9 @@ function fillTile(ctx, index) {
   halo.addColorStop(1, 'transparent');
   ctx.fillStyle = halo;
   ctx.fillRect(0, 0, 100, 100);
-  ctx.shadowColor = '#020b13a0';
-  ctx.shadowBlur = 4;
-  ctx.shadowOffsetY = 2;
+  ctx.shadowColor = '#020b1375';
+  ctx.shadowBlur = 2.2;
+  ctx.shadowOffsetY = 1.2;
   painters[index](ctx);
   ctx.restore();
 }
@@ -49,7 +87,7 @@ function fillTile(ctx, index) {
 export function placeGifts(width, height, origin) {
   const compact = width < 700 || height < 525;
   const small = width < 350 || height < 415;
-  const scale = clamp(Math.min(width * 0.184, height * 0.142), 27, compact ? 70 : 109);
+  const scale = clamp(Math.min(width * (compact ? 0.142 : 0.106), height * 0.116), 22, compact ? 62 : 86);
   const centerX = width * (0.5 + (origin.x - 0.5) * 0.073);
   const centerY = height * (0.457 + (origin.y - 0.5) * 0.102);
   const radiusX = Math.min(width * 0.441, height * 0.88);
@@ -57,59 +95,91 @@ export function placeGifts(width, height, origin) {
   const random = randomFrom(Math.round(origin.x * 911 + origin.y * 787) + 5219);
   const placed = [];
 
-  function add(type, layer, size, tilt, x, y) {
+  function candidate(x, y, size, layer) {
+    const orbit = giftOrbitSeed(width, height, x, y, layer);
+    return { x, y, orbit, poses: orbitPoses(orbit, size, width, height) };
+  }
+
+  function clearance({ poses }, layer) {
+    let gap = Infinity;
+    for (const existing of placed) {
+      const foreground = layer === 0 || existing.gift.layer === 0;
+      const samples = foreground ? poses.length : 1;
+      for (let sample = 0; sample < samples; sample++) {
+        const [x, y, size] = poses[sample];
+        const [otherX, otherY, otherSize] = existing.poses[sample];
+        const margin = foreground ? 7 : 5;
+        const minimum = (size + otherSize) * (sample === 0 ? 0.49 : 0.43) + margin;
+        const dx = x - otherX;
+        const dy = y - otherY;
+        gap = Math.min(gap, (dx * dx + dy * dy) / (minimum * minimum));
+      }
+    }
+    return gap;
+  }
+
+  function add(type, layer, size, tilt, placement) {
+    const { x, y, orbit, poses } = placement;
     const n = placed.length;
     const angle = n * 2.39996;
     const launchOffset = scale * (layer === 0 ? 0.14 : 0.09);
-    placed.push({
-      type, size, tilt, endX: x, endY: y, layer,
+    const gift = {
+      type, size, tilt, endX: x, endY: y, layer, orbit,
       x: origin.x * width + Math.cos(angle) * launchOffset,
       y: origin.y * height + Math.sin(angle) * launchOffset,
       arc: (7 + random() * 19) * (1 - layer * 0.24),
       start: layer * 0.060 + (n % 5) * 0.017,
       duration: 0.66 + layer * 0.086 + random() * 0.19,
-      opacity: layer === 0 ? 1 : layer === 1 ? 0.88 + random() * 0.12 : 0.62 + random() * 0.19,
-    });
+      opacity: layer === 0 ? 0.99 : layer === 1 ? 0.89 + random() * 0.10 : 0.70 + random() * 0.15,
+    };
+    placed.push({ gift, poses });
   }
 
-  for (const [type, across, down, size, tilt] of anchors) {
-    add(type, 0, scale * size, tilt * origin.side, centerX + radiusX * across * origin.side, centerY + radiusY * down);
+  for (const [type, across, down, weight, tilt] of anchors) {
+    const x = centerX + radiusX * across * origin.side;
+    const y = centerY + radiusY * down;
+    const size = scale * weight;
+    let best = candidate(x, y, size, 0);
+    let gap = clearance(best, 0);
+    for (let attempt = 0; attempt < 28 && gap < 1.16; attempt++) {
+      const alternate = candidate(x + (random() - 0.5) * radiusX * 0.47,
+        y + (random() - 0.5) * radiusY * 0.46, size, 0);
+      const alternateGap = clearance(alternate, 0);
+      if (alternateGap > gap) {
+        best = alternate;
+        gap = alternateGap;
+      }
+    }
+    add(type, 0, size, tilt * origin.side, best);
   }
 
   function fillLayer(types, count, layer) {
     for (let i = 0; i < count; i++) {
-      const size = scale * (layer === 1 ? 0.55 + random() * 0.19 : 0.23 + random() * 0.19);
-      const tilt = (random() - 0.5) * (layer === 1 ? 0.64 : 0.94);
+      const size = scale * (layer === 1 ? 0.62 + random() * 0.12 : 0.39 + random() * 0.13);
+      const tilt = (random() - 0.5) * (layer === 1 ? 0.33 : 0.45);
       const padding = size * 0.58 + 6;
-      let bestX = centerX;
-      let bestY = centerY;
+      let best = candidate(centerX, centerY, size, layer);
       let bestGap = -1;
-      for (let attempt = 0; attempt < 94; attempt++) {
+      for (let attempt = 0; attempt < 72; attempt++) {
         const angle = random() * tau;
         const ring = layer === 1 ? 0.36 + random() * 0.56 : 0.42 + random() * 0.57;
         const x = centerX + radiusX * Math.cos(angle) * ring;
         const y = centerY + radiusY * Math.sin(angle) * ring;
         if (x < padding || x > width - padding || y < padding || y > height * 0.78 - padding) continue;
-        let gap = Infinity;
-        for (const existing of placed) {
-          const minimum = (size + existing.size) * 0.49 + 6;
-          const dx = x - existing.endX;
-          const dy = y - existing.endY;
-          gap = Math.min(gap, (dx * dx + dy * dy) / (minimum * minimum));
-        }
+        const placement = candidate(x, y, size, layer);
+        const gap = clearance(placement, layer);
         if (gap > bestGap) {
           bestGap = gap;
-          bestX = x;
-          bestY = y;
+          best = placement;
           if (bestGap >= 1.05) break;
         }
       }
-      add(types[i], layer, size, tilt, bestX, bestY);
+      add(types[i], layer, size, tilt, best);
     }
   }
   fillLayer(middleTypes, compact ? 10 : 14, 1);
   fillLayer(distantTypes, small ? 8 : compact ? 12 : 22, 2);
-  return placed.reverse();
+  return placed.reverse().map(({ gift }) => gift);
 }
 
 function position(gift, progress) {
