@@ -9,7 +9,7 @@
 ## 玩法
 
 - 鼠标经过树梢时，附近星尘会让开并亮起。拖动或按方向键可以旋转。
-- 点击、轻触或按回车，树会散成星海，礼盒、铃铛、挂球、糖杖和姜饼星随星尘飞出。再点一次，星尘聚回松树。
+- 点击、轻触或按回车，树会散成星海，礼盒、铃铛、挂球、糖杖和姜饼星随星尘飞出。五件礼物会留在星海里。再点一次，礼物收回，星尘聚成松树。
 - 右上角的两个图标分别重放点亮过程和开启原创铃声。
 - 系统开启「减少动态效果」时，树形直接切换，礼物静止展示。
 
@@ -26,7 +26,7 @@ npm run dev
 
 ## 设计参考
 
-据自制概念图重排居中构图。用更亮的冰银粒子勾出松枝边缘，缩小树顶星，保留金色光带和湖面倒影。标题采用 Pinyon Script，画面仅保留 “Merry Christmas”。[生成参考图](docs/design-reference.jpg) · [字体与许可证](src/assets/pinyon-OFL.txt)
+据自制概念图重排居中构图。用更亮的冰银粒子勾出松枝边缘，缩小树顶星，保留金色光带和湖面倒影。标题用 Pinyon Script，笔画带有香槟金细纹和浅青色的冰面倒光。画面仅保留 “Merry Christmas”。[生成参考图](docs/design-reference.jpg) · [字体与许可证](src/assets/pinyon-OFL.txt)
 
 <details>
 <summary>ImageGen 生成提示词</summary>
@@ -40,7 +40,7 @@ Create ONE polished wide 16:9 cinematic concept image for an original interactiv
 
 ## 性能验证
 
-对照提交 `a03ea85`。Apple M5 上用 Chrome 158 和 ANGLE Metal 对比。两轮交换运行顺序，每次启用新浏览器上下文，预热 0.9 秒后采样静置 2.4 秒。移动端为 Chrome 尺寸和 DPR 模拟。
+以下为首个原生 WebGL 版本 `9d59720` 对比提交 `a03ea85` 的记录。Apple M5 上用 Chrome 158 和 ANGLE Metal 对比。两轮交换运行顺序，每次启用新浏览器上下文，预热 0.9 秒后采样静置 2.4 秒。移动端为 Chrome 尺寸和 DPR 模拟。
 
 | 静置指标 | 桌面 1440 × 900 | 移动 390 × 844 |
 | --- | ---: | ---: |
@@ -51,4 +51,4 @@ Create ONE polished wide 16:9 cinematic concept image for an original interactiv
 
 静置帧率均约 60 FPS。生产 JavaScript 从 553,645 字节降到 28,965 字节，gzip 后从 139,121 降到 12,612 字节。预烘焙背景只在尺寸改变时绘制。礼物复用图块，逐帧只清除上一帧实际画过的区域。
 
-桌面点击阶段用最终构建复测两轮。相对上一版的星海切换，新增礼物后的 Canvas2D 绘制命令由约 2,059 降到 571 次/秒。礼物画布每次清除的面积平均约占全屏 7.7%。这段动画的 Chrome GPU 进程 CPU 用时从 132.5 增至 216.0 毫秒/秒，帧率从 60.0 到 59.7 FPS。
+桌面点击阶段复测两轮。相对上一版的星海切换，新增礼物后的 Canvas2D 绘制命令由约 2,059 降到 571 次/秒。礼物画布每次清除的面积平均约占全屏 7.7%。这段动画的 Chrome GPU 进程 CPU 用时从 132.5 增至 216.0 毫秒/秒，帧率从 60.0 到 59.7 FPS。

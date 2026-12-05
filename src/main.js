@@ -88,13 +88,21 @@ function releaseGifts(x, y) {
   updateMotion();
   setMode(!scattered);
   spectacle?.burst(x, y);
-  gifts.launch(x, y);
+  if (scattered) gifts.launch(x, y);
+  else gifts.dismiss();
   sound.chime();
 }
 
 surface.addEventListener('pointerdown', (event) => {
   if (!event.isPrimary || event.button !== 0) return;
-  gesture = { id: event.pointerId, x: event.offsetX, y: event.offsetY, distance: 0 };
+  gesture = {
+    id: event.pointerId,
+    x: event.offsetX,
+    y: event.offsetY,
+    startX: event.offsetX,
+    startY: event.offsetY,
+    dragging: false,
+  };
   surface.setPointerCapture(event.pointerId);
 });
 
@@ -107,13 +115,13 @@ surface.addEventListener('pointermove', (event) => {
   const dy = y - gesture.y;
   gesture.x = x;
   gesture.y = y;
-  gesture.distance += Math.hypot(dx, dy);
-  if (gesture.distance > 8) spectacle?.rotate(dx, dy);
+  gesture.dragging ||= Math.hypot(x - gesture.startX, y - gesture.startY) > 8;
+  if (gesture.dragging) spectacle?.rotate(dx, dy);
 });
 
 surface.addEventListener('pointerup', (event) => {
   if (gesture?.id !== event.pointerId) return;
-  if (gesture.distance <= 8) releaseGifts(event.offsetX, event.offsetY);
+  if (!gesture.dragging) releaseGifts(event.offsetX, event.offsetY);
   gesture = undefined;
 });
 
@@ -142,6 +150,7 @@ surface.addEventListener('keydown', (event) => {
 replayButton.addEventListener('click', () => {
   setMode(false);
   spectacle?.replay();
+  gifts.dismiss();
   sound.chime();
 });
 

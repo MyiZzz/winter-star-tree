@@ -45,20 +45,56 @@ body { margin: 0; }
     linear-gradient(0deg, #02080c78, transparent 28%);
 }
 
-h1 {
+.wordmark {
+  --wordmark-stretch: 1.2;
   position: absolute;
   left: 50%;
-  bottom: max(2.2vh, env(safe-area-inset-bottom));
-  transform: translateX(-50%);
-  margin: 0;
-  padding-inline: .2em;
-  color: #fff0d2;
-  font: 400 clamp(50px, min(7.5vw, 10.7svh), 112px)/1.11 Pinyon, 'Snell Roundhand', 'Segoe Script', cursive;
+  bottom: max(4.5svh, calc(env(safe-area-inset-bottom) + 1.4svh));
+  transform: translateX(-50%) scaleX(var(--wordmark-stretch));
+  font: 400 clamp(44px, min(8.6vw, 10.4svh), 126px)/1.11 Pinyon, 'Snell Roundhand', 'Segoe Script', cursive;
   white-space: nowrap;
   text-align: center;
-  text-shadow: 0 2px 16px #612e1e9e, 0 0 30px #e1ab6159, 0 4px 38px #02070d;
   user-select: none;
   pointer-events: none;
+}
+
+.wordmark h1, .wordmark-reflection {
+  display: block;
+  margin: 0;
+  padding-inline: .22em;
+  font: inherit;
+}
+
+.wordmark h1 {
+  color: #efdbaf;
+  filter: drop-shadow(0 1px 0 #5f523c80) drop-shadow(0 0 .12em #d5af7850);
+}
+
+@supports (background-clip: text) or (-webkit-background-clip: text) {
+  .wordmark h1 {
+    padding-block-end: .18em;
+    margin-block-end: -.18em;
+    background:
+      repeating-linear-gradient(119deg, #fff8de14 0 .7px, transparent .7px 2.4px, #71634014 2.4px 3.3px, transparent 3.3px 5.7px),
+      radial-gradient(ellipse at 51% 87%, #85bbb663, transparent 58%),
+      linear-gradient(171deg, #dbc298 6%, #fff5d9 21%, #e3c68f 43%, #f7e4bc 60%, #cbb182 75%, #accaba 99%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    -webkit-text-stroke: .003em #fff1cb5a;
+  }
+}
+
+.wordmark-reflection {
+  position: absolute;
+  inset: 123% 0 auto;
+  transform: scaleY(-.45);
+  transform-origin: 50% 0;
+  color: #a5c3a4;
+  opacity: .29;
+  filter: blur(.026em);
+  -webkit-mask-image: linear-gradient(to top, #0009, #0005 22%, transparent 68%);
+  mask-image: linear-gradient(to top, #0009, #0005 22%, transparent 68%);
 }
 
 .tools {
@@ -97,9 +133,18 @@ h1 {
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 @media (max-width: 520px) {
-  h1 { font-size: clamp(39px, 13vw, 66px); bottom: max(5.2vh, env(safe-area-inset-bottom)); }
+  .wordmark {
+    --wordmark-stretch: 1.04;
+    font-size: clamp(32px, 12.8vw, 64px);
+    bottom: max(6.1svh, calc(env(safe-area-inset-bottom) + 1.4svh));
+  }
 }
 
 @media (max-height: 420px) and (orientation: landscape) {
-  h1 { font-size: clamp(33px, 10svh, 48px); bottom: 1.4vh; }
+  .wordmark { font-size: clamp(30px, 10svh, 48px); bottom: 3.1svh; }
+}
+
+@media (forced-colors: active) {
+  .wordmark h1 { background: none; color: CanvasText; filter: none; -webkit-text-stroke: 0; }
+  .wordmark-reflection { display: none; }
 }

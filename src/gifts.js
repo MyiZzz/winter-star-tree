@@ -1,5 +1,12 @@
 const spriteSize = 144;
-const maxGifts = 25;
+const retreatSeconds = 0.42;
+const placements = [
+  [0.63, -0.58, 1.22, 0.15],
+  [-0.86, -0.43, 0.94, -0.20],
+  [0.96, 0.30, 0.87, 0.24],
+  [-0.63, 0.59, 0.91, -0.21],
+  [0.06, 0.71, 0.79, 0.06],
+];
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
 function gradient(ctx, colors, x0, y0, x1, y1) {
@@ -107,6 +114,11 @@ function sprite(paint) {
   const ctx = image.getContext('2d');
   ctx.scale(spriteSize / 100, spriteSize / 100);
   ctx.lineJoin = 'round';
+  const halo = ctx.createRadialGradient(50, 50, 12, 50, 50, 49);
+  halo.addColorStop(0, '#f9c78036');
+  halo.addColorStop(1, 'transparent');
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 0, 100, 100);
   ctx.shadowColor = '#0728238c';
   ctx.shadowBlur = 4;
   ctx.shadowOffsetY = 2;
@@ -117,7 +129,7 @@ function sprite(paint) {
 function position(gift, progress) {
   const drift = 1 - (1 - progress) ** 3.6;
   return [gift.x + (gift.endX - gift.x) * drift,
-    gift.y + (gift.endY - gift.y) * progress - Math.sin(progress * Math.PI) * gift.arc];
+    gift.y + (gift.endY - gift.y) * drift - Math.sin(progress * Math.PI) * gift.arc];
 }
 
 function trailStamp() {
@@ -148,10 +160,9 @@ function trailStamp() {
 
 export function createGifts(canvas, { reducedMotion = false } = {}) {
   const ctx = canvas.getContext('2d');
-  if (!ctx) return { resize() {}, launch() {}, setPaused() {}, setReducedMotion() {}, dispose() {} };
+  if (!ctx) return { resize() {}, launch() {}, dismiss() {}, setPaused() {}, setReducedMotion() {}, dispose() {} };
   let images;
   let trail;
-  let hideStatic = 0;
   let gifts = [];
   let width = 0;
   let height = 0;
@@ -160,6 +171,10 @@ export function createGifts(canvas, { reducedMotion = false } = {}) {
   let paused = false;
   let disposed = false;
   let paintedBounds;
+  let pixelScale = 0;
+  let origin;
+  let retreat = 0;
+  let closing = false;
 
   function draw() {
     if (paintedBounds) ctx.clearRect(...paintedBounds);
@@ -168,14 +183,15 @@ export function createGifts(canvas, { reducedMotion = false } = {}) {
     let right = 0;
     let bottom = 0;
     for (const gift of gifts) {
-      if (gift.age <= 0) continue;
-      const progress = gift.age / gift.duration;
-      const opacity = Math.min(gift.age * 8, 1, (1 - progress) * 3.2);
+      const arrival = gift.age / gift.duration;
+      const fade = closing ? retreat / retreatSeconds : 0;
+      const progress = arrival * (1 - fade * 0.60);
+      const opacity = Math.min(1, 0.48 + gift.age * 5.5) * (1 - fade);
       const [x, y] = position(gift, progress);
       let pad = gift.size * 0.72;
       ctx.save();
       ctx.translate(x, y);
-      if (!reducedMotion) {
+      if (arrival < 1 && !closing && !reducedMotion) {
         const [fromX, fromY] = position(gift, Math.max(0, progress - 0.17));
         const angle = Math.atan2(y - fromY, x - fromX);
         const length = Math.min(108, Math.hypot(x - fromX, y - fromY) * 1.45 + 18);
@@ -187,7 +203,7 @@ export function createGifts(canvas, { reducedMotion = false } = {}) {
       }
       ctx.globalAlpha = opacity;
       ctx.rotate(gift.tilt + Math.sin(gift.phase + progress * 4.4) * 0.21);
-      const size = gift.size * (0.42 + 0.58 * Math.min(1, gift.age * 4.4));
+      const size = gift.size * (0.57 + 0.43 * Math.min(1, gift.age * 4)) * (1 - fade * 0.45);
       ctx.drawImage(gift.image, -size / 2, -size / 2, size, size);
       ctx.restore();
       left = Math.min(left, Math.floor(x - pad));
@@ -201,68 +217,97 @@ export function createGifts(canvas, { reducedMotion = false } = {}) {
   function animate(now) {
     const elapsed = previous ? (now - previous) / 1000 : 0;
     previous = now;
-    for (const gift of gifts) gift.age += elapsed;
-    gifts = gifts.filter((gift) => gift.age < gift.duration);
+    if (closing) {
+      retreat += elapsed;
+      if (retreat >= retreatSeconds) {
+        gifts = [];
+        closing = false;
+      }
+    } else {
+      for (const gift of gifts) gift.age = Math.min(gift.duration, gift.age + elapsed);
+    }
     draw();
     frame = 0;
     schedule();
   }
 
   function schedule() {
-    if (!frame && gifts.length && !paused && !reducedMotion && !disposed) frame = requestAnimationFrame(animate);
+    const moving = closing || gifts.some((gift) => gift.age < gift.duration);
+    if (!frame && moving && !paused && !reducedMotion && !disposed) frame = requestAnimationFrame(animate);
+  }
+
+  function layout() {
+    const compact = width < 620;
+    const baseSize = clamp(Math.min(width * 0.155, height * 0.109), 30, compact ? 68 : 83);
+    const edge = baseSize * 0.54;
+    const spreadX = Math.max(0, Math.min(width * 0.33, height * 0.29, 250, width / 2 - edge));
+    const spreadY = Math.min(height * 0.205, compact ? width * 0.40 : 144);
+    const x = width * origin.x;
+    const y = height * origin.y;
+    const centerX = clamp(x, edge + spreadX, width - edge - spreadX);
+    const centerY = clamp(y - height * 0.036, height * 0.33, height * 0.58);
+    gifts.forEach((gift, index) => {
+      const [across, up, scale, tilt] = placements[index];
+      gift.x = x;
+      gift.y = y;
+      gift.endX = centerX + across * spreadX * origin.side;
+      gift.endY = centerY + up * spreadY;
+      gift.arc = Math.min(y * 0.26, 18 + (index % 3) * 11);
+      gift.size = baseSize * scale;
+      gift.tilt = tilt * origin.side;
+    });
   }
 
   function resize() {
     const bounds = canvas.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
+    const scale = Math.min(window.devicePixelRatio || 1, 1.75, Math.sqrt(1200000 / (bounds.width * bounds.height)));
+    if (bounds.width === width && bounds.height === height && pixelScale === scale) return;
     width = bounds.width;
     height = bounds.height;
-    const scale = Math.min(window.devicePixelRatio || 1, 1.75, Math.sqrt(1200000 / (width * height)));
+    pixelScale = scale;
     canvas.width = Math.ceil(width * scale);
     canvas.height = Math.ceil(height * scale);
     paintedBounds = undefined;
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    if (gifts.length) layout();
     draw();
   }
 
   function launch(x, y) {
-    if (paused || disposed || !width || !height || !Number.isFinite(x + y)) return;
+    if (disposed || !width || !height || !Number.isFinite(x + y)) return;
     images ??= [parcel, bell, bauble, candy, gingerbread].map(sprite);
-    trail ??= trailStamp();
-    if (reducedMotion) gifts = [];
-    x = clamp(x, 0, width);
-    y = clamp(y, 0, height);
-    const compact = width < 600;
-    const area = Math.min(218, width * 0.36);
-    const padding = compact ? 26 : 38;
-    const shift = Math.random() * 5 | 0;
-    for (const [index, angle] of [-0.98, 0.96, -0.54, 0.56, 0.06].entries()) {
-      const imageIndex = (index + shift) % images.length;
-      const endY = clamp(y - (compact ? 28 : 46) - (index % 3) * 22, padding, height - padding);
-      gifts.push({
-        x, y, endY, image: images[imageIndex], age: reducedMotion ? 1.7 : -index * 0.055,
-        endX: clamp(x + angle * area, padding, width - padding),
-        arc: Math.min(y * 0.35, 32 + index * 8),
-        size: (compact ? 56 : 74) * ([1.16, 0.98, 0.92, 0.84, 0.85][imageIndex]),
-        duration: 2.55 + (index % 3) * 0.27,
-        phase: index * 1.8 + Math.random(), tilt: angle * 0.37,
-      });
-    }
-    gifts = gifts.slice(-maxGifts);
+    if (!reducedMotion) trail ??= trailStamp();
+    origin = { x: clamp(x / width, 0, 1), y: clamp(y / height, 0, 1), side: x < width / 2 ? -1 : 1 };
+    closing = false;
+    retreat = 0;
+    gifts = images.map((image, index) => {
+      const duration = 0.83 + index * 0.048;
+      return {
+        image, duration, age: reducedMotion ? duration : 0.06 + (4 - index) * 0.025, phase: index * 1.68,
+      };
+    });
+    layout();
+    draw();
+    previous = 0;
+    schedule();
+  }
+
+  function dismiss() {
+    if (!gifts.length || closing) return;
     if (reducedMotion) {
-      clearTimeout(hideStatic);
+      gifts = [];
       draw();
-      hideStatic = setTimeout(() => {
-        gifts = [];
-        draw();
-      }, 2600);
-    } else {
-      if (!frame) previous = 0;
-      schedule();
+      return;
     }
+    closing = true;
+    retreat = 0;
+    previous = 0;
+    schedule();
   }
 
   function setPaused(next) {
+    if (paused === next) return;
     paused = next;
     previous = 0;
     cancelAnimationFrame(frame);
@@ -273,19 +318,25 @@ export function createGifts(canvas, { reducedMotion = false } = {}) {
   function setReducedMotion(reduced) {
     if (reducedMotion === reduced) return;
     reducedMotion = reduced;
-    clearTimeout(hideStatic);
-    gifts = [];
-    setPaused(paused);
-    draw();
+    if (reduced) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      if (closing) {
+        gifts = [];
+        closing = false;
+      } else {
+        for (const gift of gifts) gift.age = gift.duration;
+      }
+      draw();
+    }
   }
 
   function dispose() {
     disposed = true;
-    clearTimeout(hideStatic);
     setPaused(true);
     gifts = [];
     draw();
   }
 
-  return { resize, launch, setPaused, setReducedMotion, dispose };
+  return { resize, launch, dismiss, setPaused, setReducedMotion, dispose };
 }
