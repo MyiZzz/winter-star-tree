@@ -329,6 +329,7 @@ export function createOrbitGifts() {
     uTreeAxes: { value: new THREE.Vector4() },
     uTreeX: { value: 0.5 },
     uMirrored: { value: 0 },
+    uReflectionLean: { value: 0 },
     uReveal: { value: 1 },
     uAtlas: { value: null },
     uEdges: { value: null },
@@ -407,7 +408,7 @@ export function createOrbitGifts() {
         buffer.needsUpdate = true;
       }
     },
-    update({ time, width, height, scatter, reducedMotion, yaw, orbitTime, orbitYaw, scale, center, treeX, cos, sin, tiltCos, tiltSin, reveal, mirrored }) {
+    update({ time, width, height, scatter, reducedMotion, yaw, orbitTime, orbitYaw, scale, center, treeX, cos, sin, tiltCos, tiltSin, reveal, mirrored, reflectionLean }) {
       const visibleCount = scatter < .08 ? ornamentCount : count;
       group.visible = Boolean(visibleCount && atlasImage && !disposed);
       if (!group.visible) return;
@@ -418,6 +419,7 @@ export function createOrbitGifts() {
       uniforms.uTreeAxes.value.set(cos, sin, tiltCos, tiltSin);
       uniforms.uTreeX.value = treeX;
       uniforms.uMirrored.value = Number(mirrored);
+      uniforms.uReflectionLean.value = reflectionLean;
       uniforms.uReveal.value = reveal;
       solid.geometry.instanceCount = visibleCount;
       wakes.visible = !reducedMotion && scatter > .10;

@@ -91,7 +91,7 @@ uniform float uFoot;
 uniform float uTreeX;
 uniform float uScatter;
 uniform float uAspect;
-uniform float uReflectionLean; // lateral drift per viewport-height unit away from the tree foot
+uniform float uCloseView;
 uniform vec3 uWaterCamera; // pitch cosine, sine, and focal length in viewport heights
 out vec4 color;
 
@@ -126,7 +126,7 @@ vec2 rayToUv(vec3 cameraRay, vec2 anchor, float focal) {
 void main() {
   vec2 uv = vUv;
   vec3 base = landscape(uv);
-  float lakeMist = .17 * uReflectionLean * exp2(-24.0 * abs(uv.y - ${shore}));
+  float lakeMist = .17 * uCloseView * exp2(-24.0 * abs(uv.y - ${shore}));
   base = mix(base, vec3(.085, .147, .177), lakeMist);
   if (uv.y < ${shore}) {
     color = vec4(base + sky(uv), 1.0);
@@ -152,17 +152,7 @@ void main() {
   float atFoot = exp2(-dot(footShape, footShape));
   float roughness = mix(.006, .0125, nearWater) * (1.0 - .67 * atFoot);
   vec3 incident = normalize(viewRay);
-  vec3 meanNormal = vec3(0.0, 1.0, 0.0);
-  if (uReflectionLean > 0.0 && contact.y > 0.0) {
-    // Aim the mean reflected ray progressively left, so the image extends right
-    // from its fixed contact. The ray's Y/Z ratio and the water hit point stay fixed.
-    float side = abs(contact.x - contact.y * uReflectionLean);
-    float current = smoothstep(.0, .048, contact.y) * (1.0 - smoothstep(.25, .98, side));
-    vec3 guidedRay = vec3(viewRay.x + viewRay.y * tilt.x * current * uReflectionLean,
-      -viewRay.y, viewRay.z);
-    meanNormal = normalize(normalize(guidedRay) - incident);
-  }
-  vec3 normal = normalize(meanNormal + roughness * vec3(flow.x, 0.0, -flow.y));
+  vec3 normal = normalize(vec3(flow.x * roughness, 1.0, -flow.y * roughness));
 
   // A reflected viewing ray samples the virtual scene on the opposite side of the mean plane.
   vec3 reflectedRay = reflect(incident, normal);
@@ -200,13 +190,15 @@ void main() {
   water += (ridge * ridgeMask * vec3(.66, .88, 1.02) + light * vec3(.74, .96, 1.0))
     * (fresnel * 1.65) * shoreHaze;
   float warmLight = smoothstep(.05, .38, tree.r - tree.b);
-  float reflectionExposure = mix(3.2, 7.25, nearWater) * (1.0 + .32 * warmLight);
+  float reflectionExposure = mix(3.2, 7.25, nearWater)
+    * (1.0 + .42 * uCloseView) * (1.0 + .32 * warmLight);
   water += tree * vec3(.96, .98, 1.0) * min(.88, reflectionExposure * fresnel)
     * visibleRay * bank * (1.0 - .24 * flow.w);
 
   float waveLight = bank * mix(.31, .74, nearWater);
   water += vec3(.068, .174, .211) * waveLight * (flow.z * .43 + flow.w * .61);
-  water += vec3(.031, .052, .057) * atFoot * (1.0 - smoothstep(.02, .45, uScatter));
+  water += vec3(.031, .052, .057) * (1.0 + .50 * uCloseView)
+    * atFoot * (1.0 - smoothstep(.02, .45, uScatter));
   water *= 1.0 - .16 * nearWater;
   color = vec4(water, 1.0);
 }`;
@@ -223,7 +215,7 @@ export function createEnvironment(renderer, landscapeCanvas) {
   const uniforms = {
     uTime: { value: 0 }, uFoot: { value: .555 }, uAspect: { value: 1 },
     uScatter: { value: 0 }, uTreeX: { value: .5 },
-    uReflectionLean: { value: 0 },
+    uCloseView: { value: 0 },
     uWaterCamera: { value: new Vector3(.94, .343, .94) },
     uSky: { value: sky.texture }, uLand: { value: landscape },
     uReflection: { value: reflection.texture },
@@ -248,11 +240,11 @@ export function createEnvironment(renderer, landscapeCanvas) {
   return {
     backdrop,
     reflection,
-    resize(width, height, reflectionLean) {
+    resize(width, height, closeView) {
       landscape.needsUpdate = true;
       const aspect = width / height;
       uniforms.uAspect.value = skyUniforms.uAspect.value = aspect;
-      uniforms.uReflectionLean.value = reflectionLean;
+      uniforms.uCloseView.value = Number(closeView);
       const skyScale = Math.min(1, 720 / width, 310 / (height * skyDepth));
       sky.setSize(Math.ceil(width * skyScale), Math.ceil(height * skyScale * skyDepth));
       const reflectionScale = Math.min(.65, 760 / width, 470 / height);

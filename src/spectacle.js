@@ -23,10 +23,17 @@ const SILVER = [0.94, 1, 0.98];
 const BURST_SECONDS = 0.36;
 const REPLAY_SECONDS = 4.8;
 const MIN_PITCH = .23;
+const CLOSE_PITCH = .68;
+const CLOSE_MIN_PITCH = .62;
 const TREE_HEIGHT = TREE_TOP - TREE_WATERLINE;
-const LONGEST_MIRROR = TREE_HEIGHT * Math.cos(MIN_PITCH) * EYE_DISTANCE /
-  (EYE_DISTANCE + TREE_HEIGHT * Math.sin(MIN_PITCH));
-const LONGEST_TREE = TREE_HEIGHT / Math.sqrt(1 - (TREE_HEIGHT / EYE_DISTANCE) ** 2);
+
+function treeReach(pitch, side) {
+  return TREE_HEIGHT * Math.cos(pitch) / (1 - side * TREE_HEIGHT * Math.sin(pitch) / EYE_DISTANCE);
+}
+
+const LONGEST_MIRROR = treeReach(MIN_PITCH, -1);
+const CLOSE_TREE_REACH = treeReach(CLOSE_MIN_PITCH, 1);
+const CLOSE_MIRROR_REACH = treeReach(CLOSE_MIN_PITCH, -1);
 
 function mixColor(start, end, amount) {
   return start.map((channel, index) => channel + (end[index] - channel) * amount);
@@ -396,8 +403,9 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
   const uniforms = {
     ...pointer.uniforms,
     uView: { value: new Vector4() }, uTurn: { value: new Vector2() },
-    uTreeX: { value: .48 },
+    uTreeX: { value: .5 },
     uMirrored: { value: 0 },
+    uReflectionLean: { value: 0 },
     uTilt: { value: new Vector2() }, uViewport: { value: new Vector2() },
     uBurst: { value: new Vector3() }, uTime: { value: 0 },
     uOrbitClock: { value: 0 }, uOrbitYaw: { value: 0 }, uScatter: { value: 0 },
@@ -442,7 +450,8 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
   let scale = 1;
   let dpr = 1;
   let foot = .555;
-  let treeX = .48;
+  const treeX = .5;
+  let closeView = false;
   let elapsed = 0;
   let lastFrame = 0;
   let frame = 0;
@@ -470,6 +479,7 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
     uniforms.uView.value.set(scale * 2 / width, scale * 2 / height, center, density);
     uniforms.uScale.value = Math.max(.55, Math.min(1.25, scale / 98));
     uniforms.uMirrored.value = Number(mirrored);
+    uniforms.uReflectionLean.value = frame.reflectionLean;
     orbitGifts.update({ ...frame, mirrored });
   }
 
@@ -499,6 +509,7 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
     const frame = {
       time: elapsed, width, height, scatter, reducedMotion, yaw,
       orbitTime, orbitYaw, center, treeX, cos, sin, tiltCos, tiltSin, reveal, scale,
+      reflectionLean: Number(closeView),
     };
 
     environment.update(elapsed, foot, scatter, camera, treeX, tiltCos, tiltSin,
@@ -554,13 +565,16 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
     renderer.setSize(width, height, false);
     const aspect = width / height;
     const wideLake = width >= 700 && aspect >= .86;
+    if (wideLake !== closeView) {
+      closeView = wideLake;
+      pitch = targetPitch = closeView ? CLOSE_PITCH : RESTING_PITCH;
+    }
     stage?.classList.toggle('wide-lake', wideLake);
-    environment.resize(width, height, Number(wideLake));
+    environment.resize(width, height, wideLake);
     const portrait = Math.min(1, Math.max(0, (.89 - aspect) / .35));
-    foot = wideLake ? .555 : .535 - .007 * portrait;
-    treeX = wideLake ? .43 : .59 - .09 * portrait;
+    foot = wideLake ? .613 : .535 - .007 * portrait;
     scale = wideLake
-      ? height * Math.min((foot - .09) / LONGEST_TREE, (.940 - foot) / LONGEST_MIRROR)
+      ? height * Math.min((foot - .067) / CLOSE_TREE_REACH, (.956 - foot) / CLOSE_MIRROR_REACH)
       : Math.min(height * .067, width * .163, height * (.853 - foot) / LONGEST_MIRROR);
     if (giftLayoutReady) stageGifts();
     draw();
@@ -636,7 +650,9 @@ export function createSpectacle(canvas, { reducedMotion = false, atlas, landscap
     },
     rotate(dx, dy) {
       targetYaw += dx * .0085;
-      targetPitch = Math.max(MIN_PITCH, Math.min(.59, targetPitch + dy * .0038));
+      const minPitch = closeView ? CLOSE_MIN_PITCH : MIN_PITCH;
+      const maxPitch = closeView ? .79 : .59;
+      targetPitch = Math.max(minPitch, Math.min(maxPitch, targetPitch + dy * .0038));
       if (!canAnimate()) {
         yaw = targetYaw;
         pitch = targetPitch;

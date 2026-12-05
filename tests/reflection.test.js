@@ -2,31 +2,26 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { EYE_DISTANCE, RESTING_PITCH, TOP_Y, WATER_Y } from '../src/mirror-projection.js';
 
-const normalize = vector => {
-  const length = Math.hypot(...vector);
-  return vector.map(value => value / length);
-};
-
-test('水平机位的倒影由水面法线向右偏折，树脚仍在原处', () => {
-  const focal = EYE_DISTANCE * .074;
+test('三维斜影保留水面接触点、前后深度和右下 45° 树轴', () => {
   const top = TOP_Y - WATER_Y;
-  for (const pitch of [.23, RESTING_PITCH, .59]) {
+  for (const pitch of [RESTING_PITCH, .62, .68, .79]) {
     const cos = Math.cos(pitch);
     const sin = Math.sin(pitch);
-    const eye = [0, EYE_DISTANCE * sin, EYE_DISTANCE * cos];
-    const down = focal * top * cos / (EYE_DISTANCE + top * sin);
-    for (const lean of [0, 1]) {
-      const ray = [down * lean / focal, -cos * down / focal - sin, sin * down / focal - cos];
-      const incident = normalize(ray);
-      const guided = normalize([ray[0] + ray[1] * cos * lean, -ray[1], ray[2]]);
-      const normal = normalize(guided.map((value, index) => value - incident[index]));
-      const dot = incident.reduce((sum, value, index) => sum + value * normal[index], 0);
-      const outgoing = incident.map((value, index) => value - 2 * dot * normal[index]);
-      const hit = eye.map((value, index) => value - eye[1] / ray[1] * ray[index]);
-      const distance = -hit[2] / outgoing[2];
-      assert.ok(Math.abs(hit[1]) < 1e-10);
-      assert.ok(Math.abs(hit[0] + distance * outgoing[0]) < 1e-10);
-      assert.ok(Math.abs(hit[1] + distance * outgoing[1] - top) < 1e-10);
-    }
+    const project = (x, height, depth, mirrored) => {
+      const y = mirrored ? -height : height;
+      const perspective = EYE_DISTANCE / (EYE_DISTANCE - y * sin - depth * cos);
+      const virtualX = x + (mirrored ? height * cos : 0);
+      return [virtualX * perspective, (depth * sin - y * cos) * perspective];
+    };
+
+    const upright = project(0, top, 0, false);
+    const reflected = project(0, top, 0, true);
+    assert.equal(upright[0], 0);
+    assert.ok(upright[1] < 0 && reflected[0] > 0);
+    assert.equal(reflected[0], reflected[1]);
+    assert.ok(reflected[1] < -upright[1]);
+    assert.deepEqual(project(1, 0, 2, true), project(1, 0, 2, false));
+    assert.deepEqual(project(-1, 0, -2, true), project(-1, 0, -2, false));
+    assert.ok(project(1, 2, 1, true)[0] > project(1, 2, -1, true)[0]);
   }
 });

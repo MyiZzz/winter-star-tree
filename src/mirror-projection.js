@@ -4,6 +4,7 @@ export const EYE_DISTANCE = 14.606363762;
 export const RESTING_PITCH = .35;
 
 export const mirrorProjectionSource = `
+uniform float uReflectionLean;
 const float lakeEyeDistance = ${EYE_DISTANCE};
 const float lakeWaterY = ${WATER_Y.toFixed(2)};
 
@@ -13,6 +14,9 @@ vec4 projectLakeTree(vec3 position, vec2 turn, vec2 tilt, vec4 view, float treeX
   float vertical = mix(height, -height, mirrored);
   float x = position.x * turn.x + position.z * turn.y;
   float z = position.z * turn.x - position.x * turn.y;
+  // Lean the virtual geometry by height above the water before perspective division.
+  // Points on the water keep their original position at every depth.
+  x += mirrored * uReflectionLean * height * tilt.x;
   float y = vertical * tilt.x - z * tilt.y;
   float depth = vertical * tilt.y + z * tilt.x;
   float magnification = lakeEyeDistance / (lakeEyeDistance - depth);
