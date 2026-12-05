@@ -1,222 +1,160 @@
-import { makeCardLink, readCard } from './card.js';
+import { createGifts } from './gifts.js';
 import { createLandscape } from './landscape.js';
 import { createSound } from './sound.js';
-import { createTree } from './tree.js';
+import { createSpectacle } from './spectacle.js';
 import './styles.css';
 
 const byId = (id) => document.getElementById(id);
-const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const stage = byId('stage');
-const scene = byId('scene');
-const treeCanvas = byId('tree');
-const scatter = byId('scatter');
+const surface = byId('surface');
+const canvas = byId('tree');
+const replayButton = byId('replay');
 const soundButton = byId('sound');
-const fullscreen = byId('fullscreen');
-const cardDialog = byId('card-dialog');
-const cardForm = byId('card-form');
-const receivedCard = byId('received-card');
-const messageField = byId('message');
-const cardLink = byId('card-link');
+const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const sound = createSound();
-const landscape = createLandscape(byId('landscape'), { reducedMotion: motion.matches });
-let tree;
-let stars = false;
-let pointer;
-let soundEnabled = false;
-let toastTimer;
-
-try {
-  tree = createTree(treeCanvas, { reducedMotion: motion.matches });
-} catch (error) {
-  console.warn('三维星树初始化失败', error.message);
-  treeCanvas.hidden = true;
-  byId('scene-fallback').hidden = false;
-  byId('scene-help').hidden = true;
-  scene.removeAttribute('tabindex');
-  scene.setAttribute('aria-label', '星树场景');
-  document.querySelectorAll('[data-scene-action]').forEach((button) => { button.disabled = true; });
-}
-
-function announce(text) {
-  const toast = byId('toast');
-  toast.textContent = text;
-  toast.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { toast.hidden = true; }, 3200);
-}
-
-function setStars(next) {
-  stars = next;
-  stage.dataset.mode = stars ? 'stars' : 'tree';
-  scatter.setAttribute('aria-pressed', String(stars));
-  byId('scatter-label').textContent = stars ? '聚回星树' : '散成星海';
-  tree?.setBloom(stars);
-}
-
-function replay() {
-  setStars(false);
-  tree?.replay();
-  sound.chime();
-}
-
-function sprinkle() {
-  tree?.burst();
-  sound.chime();
-}
+const gifts = createGifts(byId('gifts'), { reducedMotion: motion.matches });
+const landscape = createLandscape(byId('landscape'));
+let spectacle;
+let scattered = false;
+let gesture;
+let audioRequest = 0;
+let audioEnabled = false;
 
 function resize() {
-  landscape?.resize();
-  tree?.resize();
+  landscape.resize();
+  spectacle?.resize();
+  gifts.resize();
 }
 
+function setMode(next) {
+  scattered = next;
+  stage.dataset.mode = next ? 'scattered' : 'tree';
+  surface.setAttribute('aria-pressed', String(next));
+  landscape.setFallback(!spectacle, next);
+  spectacle?.setScatter(next);
+}
+
+function restoreScene() {
+  canvas.hidden = false;
+  try {
+    spectacle = createSpectacle(canvas, { reducedMotion: motion.matches });
+    replayButton.hidden = false;
+    stage.dataset.renderer = 'webgl';
+  } catch (error) {
+    console.warn('WebGL 星树初始化失败，已启用静态场景。', error.message);
+    canvas.hidden = true;
+    replayButton.hidden = true;
+    stage.dataset.renderer = 'canvas';
+  }
+  setMode(scattered);
+  resize();
+  updateVisibility();
+}
+
+function updateVisibility() {
+  spectacle?.setPaused(document.hidden);
+  gifts.setPaused(document.hidden);
+}
+
+restoreScene();
 const sizeObserver = new ResizeObserver(resize);
 sizeObserver.observe(stage);
-sizeObserver.observe(scene);
-resize();
 
+canvas.addEventListener('webglcontextlost', (event) => {
+  event.preventDefault();
+  spectacle?.dispose();
+  spectacle = undefined;
+  canvas.hidden = true;
+  replayButton.hidden = true;
+  stage.dataset.renderer = 'canvas';
+  landscape.setFallback(true, scattered);
+});
+canvas.addEventListener('webglcontextrestored', restoreScene);
+document.addEventListener('visibilitychange', updateVisibility);
 function updateMotion() {
-  const paused = motion.matches || document.hidden;
-  tree?.setPaused(paused);
-  landscape?.setPaused(paused);
+  spectacle?.setReducedMotion(motion.matches);
+  gifts.setReducedMotion(motion.matches);
 }
-
 motion.addEventListener('change', updateMotion);
-document.addEventListener('visibilitychange', updateMotion);
-updateMotion();
 window.addEventListener('pagehide', (event) => {
   if (event.persisted) return;
   sizeObserver.disconnect();
-  landscape?.dispose();
-  tree?.dispose();
-  sound.dispose();
+  spectacle?.dispose();
+  gifts.dispose();
+  sound.dispose()?.catch(() => {});
 });
 
-scatter.addEventListener('click', () => {
-  setStars(!stars);
+function releaseGifts(x, y) {
+  updateMotion();
+  setMode(!scattered);
+  spectacle?.burst(x, y);
+  gifts.launch(x, y);
+  sound.chime();
+}
+
+surface.addEventListener('pointerdown', (event) => {
+  if (!event.isPrimary || event.button !== 0) return;
+  gesture = { id: event.pointerId, x: event.offsetX, y: event.offsetY, distance: 0 };
+  surface.setPointerCapture(event.pointerId);
+});
+
+surface.addEventListener('pointermove', (event) => {
+  if (!event.isPrimary) return;
+  const { offsetX: x, offsetY: y } = event;
+  if (event.pointerType !== 'touch') spectacle?.setPointer(x, y);
+  if (gesture?.id !== event.pointerId) return;
+  const dx = x - gesture.x;
+  const dy = y - gesture.y;
+  gesture.x = x;
+  gesture.y = y;
+  gesture.distance += Math.hypot(dx, dy);
+  if (gesture.distance > 8) spectacle?.rotate(dx, dy);
+});
+
+surface.addEventListener('pointerup', (event) => {
+  if (gesture?.id !== event.pointerId) return;
+  if (gesture.distance <= 8) releaseGifts(event.offsetX, event.offsetY);
+  gesture = undefined;
+});
+
+surface.addEventListener('pointerleave', () => spectacle?.setPointer(null, null));
+surface.addEventListener('lostpointercapture', () => { gesture = undefined; });
+
+function releaseCentered() {
+  releaseGifts(surface.clientWidth * 0.5, surface.clientHeight * 0.48);
+}
+
+surface.addEventListener('click', (event) => {
+  if (event.detail === 0) releaseCentered();
+});
+
+const directions = { ArrowLeft: [-32, 0], ArrowRight: [32, 0], ArrowUp: [0, -23], ArrowDown: [0, 23] };
+surface.addEventListener('keydown', (event) => {
+  if (Object.hasOwn(directions, event.key)) {
+    event.preventDefault();
+    spectacle?.rotate(...directions[event.key]);
+  } else if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    if (!event.repeat) releaseCentered();
+  }
+});
+
+replayButton.addEventListener('click', () => {
+  setMode(false);
+  spectacle?.replay();
   sound.chime();
 });
-byId('replay').addEventListener('click', replay);
-
-if (tree) {
-  scene.addEventListener('pointerdown', (event) => {
-    if (!event.isPrimary || event.button !== 0) return;
-    pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, distance: 0 };
-    scene.setPointerCapture(event.pointerId);
-  });
-
-  scene.addEventListener('pointermove', (event) => {
-    if (pointer?.id !== event.pointerId) return;
-    const dx = event.clientX - pointer.x;
-    const dy = event.clientY - pointer.y;
-    pointer.x = event.clientX;
-    pointer.y = event.clientY;
-    pointer.distance += Math.hypot(dx, dy);
-    if (pointer.distance >= 5) tree.rotate(dx, dy);
-  });
-
-  scene.addEventListener('pointerup', (event) => {
-    if (pointer?.id !== event.pointerId) return;
-    if (pointer.distance < 5) sprinkle();
-    pointer = undefined;
-  });
-  scene.addEventListener('lostpointercapture', () => { pointer = undefined; });
-
-  const directions = { ArrowLeft: [-34, 0], ArrowRight: [34, 0], ArrowUp: [0, -26], ArrowDown: [0, 26] };
-  scene.addEventListener('keydown', (event) => {
-    if (Object.hasOwn(directions, event.key)) {
-      event.preventDefault();
-      tree.rotate(...directions[event.key]);
-    } else if (!event.repeat && (event.key === 'Enter' || event.key === ' ')) {
-      event.preventDefault();
-      sprinkle();
-    }
-  });
-}
 
 soundButton.addEventListener('click', async () => {
-  const next = !soundEnabled;
-  soundEnabled = next;
-  soundButton.setAttribute('aria-pressed', String(next));
+  audioEnabled = !audioEnabled;
+  const request = ++audioRequest;
+  soundButton.setAttribute('aria-pressed', String(audioEnabled));
   try {
-    await sound.setEnabled(next);
+    await sound.setEnabled(audioEnabled);
   } catch {
-    if (soundEnabled !== next) return;
-    soundEnabled = false;
+    if (request !== audioRequest) return;
+    audioEnabled = false;
     soundButton.setAttribute('aria-pressed', 'false');
-    announce('当前浏览器无法播放铃声。');
+    soundButton.setAttribute('aria-label', '当前浏览器无法播放冬夜铃声');
   }
 });
-
-if (document.fullscreenEnabled && stage.requestFullscreen) {
-  fullscreen.hidden = false;
-  fullscreen.addEventListener('click', async () => {
-    try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else await stage.requestFullscreen();
-    } catch {
-      announce('当前浏览器无法进入全屏。');
-    }
-  });
-  document.addEventListener('fullscreenchange', () => {
-    const label = document.fullscreenElement ? '退出全屏' : '全屏';
-    fullscreen.setAttribute('aria-label', label);
-    fullscreen.title = label;
-  });
-}
-
-byId('write').addEventListener('click', () => {
-  byId('card-title').textContent = '写一封冬夜贺卡';
-  receivedCard.hidden = true;
-  cardForm.hidden = false;
-  cardDialog.showModal();
-});
-byId('close-card').addEventListener('click', () => cardDialog.close());
-byId('open-sky').addEventListener('click', () => {
-  cardDialog.close();
-  replay();
-});
-
-const shareResult = byId('share-result');
-const shareMessage = byId('share-message');
-const preview = location.protocol === 'file:' || ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-const shareHint = preview ? '这是本地预览链接，只能在本机打开。' : '';
-
-cardForm.addEventListener('input', () => {
-  messageField.setCustomValidity('');
-  shareResult.hidden = true;
-});
-cardForm.addEventListener('submit', (event) => {
-  event.preventDefault();
-  const link = makeCardLink(location.href, byId('recipient').value, messageField.value);
-  if (!link) {
-    messageField.setCustomValidity('请写一句祝福。');
-    messageField.reportValidity();
-    return;
-  }
-  cardLink.value = link;
-  shareMessage.textContent = shareHint;
-  shareResult.hidden = false;
-  cardLink.focus();
-  cardLink.select();
-});
-byId('copy-card').addEventListener('click', async () => {
-  try {
-    await navigator.clipboard.writeText(cardLink.value);
-    shareMessage.textContent = ['已复制。', shareHint].filter(Boolean).join(' ');
-  } catch {
-    cardLink.focus();
-    cardLink.select();
-    shareMessage.textContent = '已选中链接，可以手动复制。';
-  }
-});
-
-const incoming = readCard(location.hash);
-if (incoming) {
-  byId('card-title').textContent = '一封寄给你的冬夜贺卡';
-  byId('received-to').textContent = incoming.to ? `致 ${incoming.to}` : '';
-  byId('received-to').hidden = !incoming.to;
-  byId('received-message').textContent = incoming.message;
-  receivedCard.hidden = false;
-  cardForm.hidden = true;
-  cardDialog.showModal();
-}

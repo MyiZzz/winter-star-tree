@@ -2,86 +2,31 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#071210">
-    <meta name="description" content="在极光下点亮一棵由星尘构成的圣诞树，把冬夜写成一封贺卡。">
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2311211d'/%3E%3Cpath d='M16 3l2.6 10.4L29 16l-10.4 2.6L16 29l-2.6-10.4L3 16l10.4-2.6z' fill='%23e5c795'/%3E%3C/svg%3E">
-    <title>冬夜星树 · Winter Star Tree</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#030c13">
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23091724'/%3E%3Cpath d='m16 3 2.6 10.4L29 16l-10.4 2.6L16 29l-2.6-10.4L3 16l10.4-2.6z' fill='%23e9ca94'/%3E%3C/svg%3E">
+    <title>Merry Christmas</title>
   </head>
   <body>
-    <div class="page">
-      <header class="masthead">
-        <div class="brand">
-          <span class="brand-mark" aria-hidden="true">✦</span>
-          <span>冬夜星树<small>WINTER STAR TREE</small></span>
-        </div>
-        <button class="utility" id="sound" type="button" aria-pressed="false">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4zM15 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/><path class="mute-line" d="m3 21 18-18"/></svg>
-          <span>冬夜铃声</span>
-        </button>
-      </header>
-
-      <main class="experience" id="stage" data-mode="tree">
-        <div class="scenery" aria-hidden="true">
-          <canvas id="landscape"></canvas>
-        </div>
-        <div class="scene" id="scene" role="group" aria-label="可旋转的三维圣诞树" aria-describedby="scene-help" tabindex="0">
-          <canvas id="tree" aria-hidden="true"></canvas>
-          <p class="scene-fallback" id="scene-fallback" hidden>当前浏览器无法显示三维星树。<br>你仍然可以写一张冬夜贺卡。</p>
-        </div>
-
-        <section class="intro" aria-labelledby="title">
-          <p class="eyebrow"><span aria-hidden="true"></span> 写给冬天的一封信</p>
-          <h1 id="title">今夜，<em>星光成树。</em></h1>
-          <p class="intro-copy">极光掠过湖面，星尘一圈圈升起。<br>把一小片冬夜，留给你想念的人。</p>
-          <div class="actions">
-            <button class="button button-primary" id="replay" type="button" data-scene-action><span aria-hidden="true">✦</span> 重放点亮</button>
-            <button class="button button-secondary" id="write" type="button">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/></svg>
-              写张贺卡
-            </button>
-          </div>
-        </section>
-
-        <div class="scene-bar">
-          <p class="scene-hint" id="scene-help"><span class="interaction-dot" aria-hidden="true"></span><span>拖动旋转 · 轻点洒落星尘</span><span class="visually-hidden">。也可以使用方向键旋转，使用回车洒落星尘。</span></p>
-          <div class="scene-tools">
-            <button class="utility scene-toggle" id="scatter" type="button" data-scene-action aria-pressed="false" aria-label="星海模式"><span aria-hidden="true">✧</span><span id="scatter-label">散成星海</span></button>
-            <button class="utility icon-button" id="fullscreen" type="button" aria-label="全屏" title="全屏" hidden>
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5m0 6v5h-5M4 15v5h5"/></svg>
-            </button>
-          </div>
-        </div>
-      </main>
-
-      <footer class="footer">
-        <p><span aria-hidden="true">✦</span> <span lang="en">Merry Christmas</span></p>
-        <a href="https://github.com/MyiZzz/winter-star-tree" target="_blank" rel="noreferrer">GitHub 源码 <span aria-hidden="true">↗</span></a>
-      </footer>
-    </div>
-
-    <dialog id="card-dialog" aria-labelledby="card-title">
-      <div class="dialog-top"><span class="dialog-star" aria-hidden="true">✦</span><button class="utility icon-button" id="close-card" type="button" aria-label="关闭贺卡" title="关闭贺卡">×</button></div>
-      <h2 id="card-title">写一封冬夜贺卡</h2>
-      <form id="card-form">
-        <label for="recipient">收信人 <small>选填</small></label>
-        <input id="recipient" name="to" maxlength="36" placeholder="想念的人">
-        <label for="message">祝福</label>
-        <textarea id="message" name="message" rows="3" maxlength="180" required placeholder="愿你的冬夜，总有一盏灯等你。"></textarea>
-        <button class="button button-primary" type="submit">生成贺卡链接 <span aria-hidden="true">↗</span></button>
-        <div id="share-result" class="share-result" hidden>
-          <label for="card-link">贺卡链接 <small>链接包含收信人和祝福</small></label>
-          <div class="share-controls"><input id="card-link" readonly spellcheck="false"><button id="copy-card" type="button" class="button button-secondary">复制</button></div>
-          <p id="share-message" aria-live="polite"></p>
-        </div>
-      </form>
-      <div class="received-card" id="received-card" hidden>
-        <p id="received-to"></p>
-        <p class="received-message" id="received-message"></p>
-        <button class="button button-primary" id="open-sky" type="button"><span aria-hidden="true">✦</span> 点亮这棵树</button>
+    <main id="stage" data-mode="tree">
+      <canvas id="landscape" aria-hidden="true"></canvas>
+      <div id="surface" role="button" tabindex="0" aria-label="星树与礼物" aria-pressed="false" aria-describedby="controls">
+        <canvas id="tree" aria-hidden="true"></canvas>
       </div>
-    </dialog>
-    <div class="toast" id="toast" role="status" hidden></div>
+      <canvas id="gifts" aria-hidden="true"></canvas>
+      <div class="vignette" aria-hidden="true"></div>
+      <h1 lang="en">Merry Christmas</h1>
+
+      <div class="tools" role="group" aria-label="场景控制">
+        <button id="replay" type="button" aria-label="重放点亮">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 9A8.5 8.5 0 1 1 5 18.6M3.5 9V4.5m0 4.5H8"/><path d="M12 8.5v7m-3.5-3.5h7" opacity=".65"/></svg>
+        </button>
+        <button id="sound" type="button" aria-label="冬夜铃声" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4zM15 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/><path class="mute-line" d="m3 21 18-18"/></svg>
+        </button>
+      </div>
+      <p id="controls" class="visually-hidden">移动鼠标拨动近处星尘。点击或按回车释放礼物，再按一次聚回星树。拖动或使用方向键可以旋转星树。</p>
+    </main>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>
